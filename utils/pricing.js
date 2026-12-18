@@ -91,6 +91,25 @@ function calculateLadderFee(durationMinutes, pricing) {
   return Math.max(fee, normalizeNumber(pricing.minCharge, 0));
 }
 
+function hasPriceValue(value) {
+  return value !== null && value !== undefined && String(value).trim() !== "" && Number.isFinite(Number(value));
+}
+
+// 收费规则里是否填了价格。字段缺失视为“价格待补充”，明确填 0 才算免费。
+function isPricingKnown(pricing, vehicleType) {
+  if (!pricing || typeof pricing !== "object") {
+    return false;
+  }
+  const rule = resolvePricingForVehicle(pricing, vehicleType || null);
+  if (rule.chargeType === "flat") {
+    return hasPriceValue(rule.flatPrice != null ? rule.flatPrice : rule.packagePrice);
+  }
+  if (Array.isArray(rule.ladder) && rule.ladder.length > 0) {
+    return rule.ladder.some((step) => step && hasPriceValue(step.unitPrice));
+  }
+  return hasPriceValue(rule.unitPrice);
+}
+
 function calculateParkingFee(durationMinutes, pricing) {
   const safeDuration = Math.max(0, normalizeNumber(durationMinutes, 0));
   const rule = resolvePricingForVehicle(pricing, null);
@@ -183,6 +202,10 @@ function describePricingRule(rule) {
     return rule.notes;
   }
 
+  if (!isPricingKnown(rule)) {
+    return "收费规则待补充，欢迎去过的车主补充收费牌信息。";
+  }
+
   if (rule.chargeType === "flat") {
     const freeMinutes = normalizeNumber(rule.freeMinutes, 0);
     const flatDurationMinutes = normalizeNumber(rule.flatDurationMinutes || rule.packageMinutes, 1440);
@@ -208,6 +231,7 @@ function describePricingForVehicle(pricing, vehicleType) {
 }
 
 module.exports = {
+  isPricingKnown,
   calculateParkingFee,
   calculateParkingFeeForVehicle,
   describePricing,

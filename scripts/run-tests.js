@@ -877,6 +877,163 @@ async function testSupabaseStorageUpload() {
   }
 }
 
+function testUnknownPricingIsNotFree() {
+  const { isPricingKnown, describePricing } = require("../utils/pricing");
+  assert.strictEqual(isPricingKnown({}), false);
+  assert.strictEqual(isPricingKnown(null), false);
+  assert.strictEqual(isPricingKnown({ chargeType: "hourly", billingUnitMinutes: 60 }), false);
+  assert.strictEqual(isPricingKnown({ chargeType: "flat", flatDurationMinutes: 1440 }), false);
+  assert.strictEqual(isPricingKnown({ chargeType: "hourly", unitPrice: 0 }), true);
+  assert.strictEqual(isPricingKnown({ chargeType: "flat", flatPrice: 10 }), true);
+  assert.strictEqual(isPricingKnown({ ladder: [{ untilMinutes: 60, billingUnitMinutes: 60 }] }), false);
+  assert.strictEqual(isPricingKnown({ ladder: [{ billingUnitMinutes: 60, unitPrice: 4 }] }), true);
+  // 新能源覆盖规则只改免费时长时，价格仍继承基础规则
+  assert.strictEqual(isPricingKnown({ unitPrice: 5, pricingByVehicle: { new_energy: { freeMinutes: 120 } } }, "new_energy"), true);
+  assert.match(describePricing({}), /待补充/);
+
+  const now = new Date().toISOString();
+  const lot = (id, pricing, latOffset, confidence) => ({
+    id,
+    name: id,
+    location: { latitude: 31 + latOffset, longitude: 121 },
+    pricing,
+    confidence,
+    updatedAt: now
+  });
+  const recommendations = recommendParkingLots({
+    lots: [
+      lot("no-price", {}, 0, 60),
+      lot("five", { chargeType: "hourly", billingUnitMinutes: 60, unitPrice: 5 }, 0.002, 60),
+      lot("explicit-free", { chargeType: "hourly", unitPrice: 0 }, 0.004, 60),
+      lot("downvoted", { chargeType: "flat", flatPrice: 20 }, 0.001, 55)
+    ],
+    durationMinutes: 120,
+    destination: { latitude: 31, longitude: 121 }
+  });
+  const byId = Object.fromEntries(recommendations.map((item) => [item.id, item]));
+
+  assert.strictEqual(byId["no-price"].priceKnown, false);
+  assert.strictEqual(byId["no-price"].fee, null);
+  assert.strictEqual(byId["no-price"].feeText, "价格待补充");
+  assert.ok(byId["no-price"].tags.includes("价格待补充"));
+  assert.ok(!byId["no-price"].tags.includes("当前时长免费"));
+  assert.strictEqual(recommendations[recommendations.length - 1].id, "no-price");
+  assert.strictEqual(byId["explicit-free"].feeText, "免费");
+
+  const byPrice = sortRecommendationsByMode(recommendations, "price").map((item) => item.id);
+  assert.deepStrictEqual(byPrice, ["explicit-free", "five", "downvoted", "no-price"]);
+
+  // 初始可信度（60）不提示复核，被踩过（< 60）才提示
+  assert.ok(!byId.five.tags.includes("建议复核"));
+  assert.ok(byId.downvoted.tags.includes("建议复核"));
+}
+
+function testMockLoginOnlyOutsideProduction() {
+  const { isMockLoginAllowed } = require("../server/index");
+  assert.strictEqual(isMockLoginAllowed({ NODE_ENV: "production" }), false);
+  assert.strictEqual(isMockLoginAllowed({ NODE_ENV: "production", ALLOW_MOCK_LOGIN: "1" }), true);
+  assert.strictEqual(isMockLoginAllowed({ NODE_ENV: "development" }), true);
+  assert.strictEqual(isMockLoginAllowed({}), true);
+}
+
+function createFakeSupabase(tables) {
+  const log = [];
+  class Query {
+    constructor(table) {
+      this.table = table;
+      this.op = "select";
+      this.filters = [];
+    }
+    select() { return this; }
+    eq(key, value) { this.filters.push([key, value]); return this; }
+    delete() { this.op = "delete"; return this; }
+    insert(row) { this.op = "insert"; this.payload = row; return this; }
+    update(patch) { this.op = "update"; this.payload = patch; return this; }
+    matches(row) { return this.filters.every(([key, value]) => row[key] === value); }
+    exec() {
+      const rows = tables[this.table];
+      log.push({ op: this.op, table: this.table, payload: this.payload, filters: this.filters.slice() });
+      if (this.op === "delete") {
+        tables[this.table] = rows.filter((row) => !this.matches(row));
+        return { data: null, error: null };
+      }
+      if (this.op === "insert") {
+        rows.push({ ...this.payload });
+        return { data: [{ ...this.payload }], error: null };
+      }
+      const matched = rows.filter((row) => this.matches(row));
+      if (this.op === "update") {
+        matched.forEach((row) => Object.assign(row, this.payload));
+      }
+      return { data: matched.map((row) => ({ ...row })), error: null };
+    }
+    maybeSingle() { const result = this.exec(); return Promise.resolve({ data: result.data[0] || null, error: null }); }
+    single() { const result = this.exec(); return Promise.resolve({ data: (result.data || [])[0] || null, error: null }); }
+    then(resolve, reject) { return Promise.resolve(this.exec()).then(resolve, reject); }
+  }
+  return { client: { from: (table) => new Query(table) }, log, tables };
+}
+
+async function testLotUpdateAndVoteCredibility() {
+  const fake = createFakeSupabase({
+    users: [{ openid: "owner" }, { openid: "voter" }],
+    parking_lots: [
+      {
+        id: "lot-1",
+        name: "测试停车场",
+        latitude: 31,
+        longitude: 121,
+        owner_openid: "owner",
+        source: "user",
+        pricing: { unitPrice: 5, billingUnitMinutes: 60 },
+        upvotes: 3,
+        downvotes: 1,
+        credibility: 64,
+        updated_at: "2026-01-01T00:00:00.000Z"
+      },
+      { id: "lot-2", name: "别的停车场", latitude: 31, longitude: 121, owner_openid: "voter", pricing: {}, updated_at: "2026-01-01T00:00:00.000Z" }
+    ],
+    votes: [
+      { user_openid: "voter", lot_id: "lot-1", type: "up" },
+      { user_openid: "owner", lot_id: "lot-2", type: "up" }
+    ]
+  });
+  db.resetSupabaseForTests(fake.client);
+  try {
+    // 只改名称、收费规则只是 key 顺序不同：评价保留
+    await db.updateParkingLot("lot-1", "owner", {
+      name: "改名停车场",
+      source: "official",
+      pricing: { billingUnitMinutes: 60, unitPrice: 5 }
+    });
+    let lot = fake.tables.parking_lots[0];
+    assert.strictEqual(lot.name, "改名停车场");
+    assert.strictEqual(lot.source, "user");
+    assert.strictEqual(lot.upvotes, 3);
+    assert.strictEqual(fake.tables.votes.length, 2);
+
+    // 改了价格：本停车场的评价清空，可信度回到初始值；其他停车场不受影响
+    await db.updateParkingLot("lot-1", "owner", { pricing: { billingUnitMinutes: 60, unitPrice: 8 } });
+    lot = fake.tables.parking_lots[0];
+    assert.strictEqual(lot.upvotes, 0);
+    assert.strictEqual(lot.downvotes, 0);
+    assert.strictEqual(lot.credibility, 60);
+    assert.deepStrictEqual(fake.tables.votes.map((vote) => vote.lot_id), ["lot-2"]);
+
+    // 投票不刷新 updated_at
+    const updatedAtBeforeVote = lot.updated_at;
+    const result = await db.voteParkingLot("voter", "lot-1", "up");
+    assert.deepStrictEqual(result, { upvotes: 1, downvotes: 0, credibility: 63 });
+    assert.strictEqual(fake.tables.parking_lots[0].updated_at, updatedAtBeforeVote);
+
+    // 上报人不能给自己投票；停车场不存在返回 null
+    await assert.rejects(() => db.voteParkingLot("owner", "lot-1", "up"), /not authorized/);
+    assert.strictEqual(await db.voteParkingLot("voter", "missing", "up"), null);
+  } finally {
+    db.resetSupabaseForTests();
+  }
+}
+
 async function testSenseNovaClient() {
   const calls = [];
   const originalFetch = global.fetch;
@@ -952,6 +1109,9 @@ async function run() {
   await testAddPageRetriesPhotoUploadBeforeRecognition();
   await testSupabaseStorageUpload();
   await testSenseNovaClient();
+  testUnknownPricingIsNotFree();
+  testMockLoginOnlyOutsideProduction();
+  await testLotUpdateAndVoteCredibility();
   console.log("all tests passed");
 }
 

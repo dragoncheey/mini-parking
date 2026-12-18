@@ -8,7 +8,7 @@
           <text
             wx:for="{{detail.tags}}"
             wx:key="*this"
-            class="detail-tag {{item === '建议复核' ? 'is-warn' : ''}}"
+            class="detail-tag {{item === '建议复核' || item === '价格待补充' ? 'is-warn' : ''}}"
           >{{item}}</text>
         </view>
       </view>
@@ -17,10 +17,10 @@
 
     <view class="detail-primary-panel">
       <view class="fee-head">
-        <text class="fee-label">停 {{detail.durationText}} 预计</text>
+        <text class="fee-label">{{detail.priceKnown ? '停 ' + detail.durationText + ' 预计' : '收费规则'}}</text>
         <text class="fee-vehicle">{{currentVehicle ? currentVehicleText : '默认计费'}}</text>
       </view>
-      <text class="fee-value {{detail.fee === 0 ? 'is-free' : ''}}">{{detail.feeText}}</text>
+      <text class="fee-value {{!detail.priceKnown ? 'is-unknown' : (detail.fee === 0 ? 'is-free' : '')}}">{{detail.feeText}}</text>
       <text class="fee-reason">{{detail.reason}}</text>
       <view class="stat-row">
         <view class="stat-item">

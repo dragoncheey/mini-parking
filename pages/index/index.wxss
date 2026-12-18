@@ -449,6 +449,12 @@ page {
   color: #1a7f64;
 }
 
+.lot-fee.is-unknown {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #9aa5a1;
+}
+
 .lot-fee-note {
   margin-top: 4rpx;
   font-size: 21rpx;

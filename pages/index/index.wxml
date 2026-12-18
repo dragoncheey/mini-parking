@@ -129,8 +129,8 @@
                 <text class="lot-meta">{{item.parkingTypeText}} · 距目的地 {{item.distanceText}} · 步行 {{item.walkingMinutes}} 分钟</text>
               </view>
               <view class="lot-price">
-                <text class="lot-fee {{item.fee === 0 ? 'is-free' : ''}}">{{item.feeText}}</text>
-                <text class="lot-fee-note">停 {{durationText}}</text>
+                <text class="lot-fee {{!item.priceKnown ? 'is-unknown' : (item.fee === 0 ? 'is-free' : '')}}">{{item.feeText}}</text>
+                <text wx:if="{{item.priceKnown}}" class="lot-fee-note">停 {{durationText}}</text>
               </view>
             </view>
 
@@ -140,7 +140,7 @@
                   wx:for="{{item.tags}}"
                   wx:for-item="tag"
                   wx:key="*this"
-                  class="lot-tag {{tag === '建议复核' ? 'is-warn' : ''}}"
+                  class="lot-tag {{tag === '建议复核' || tag === '价格待补充' ? 'is-warn' : ''}}"
                 >{{tag}}</text>
                 <text class="lot-trust">可信度 {{item.confidence}}</text>
               </view>

@@ -144,6 +144,21 @@ async function downloadEvidencePhoto(bucketName, objectPath) {
 // Credibility calculation
 // ---------------------------------------------------------------------------
 
+// JSON 序列化时按 key 排序，用来判断收费规则是否真的变了（JSONB 不保证 key 顺序）。
+function canonicalJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+
+function parseJsonField(value) {
+  return typeof value === "string" ? JSON.parse(value) : value;
+}
+
 function computeCredibility(upvotes, downvotes) {
   const raw = 60 + (upvotes * 3) - (downvotes * 5);
   return Math.max(0, Math.min(100, raw));
@@ -432,9 +447,10 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
 
   const updates = {};
 
+  // source 不允许用户修改，避免把自己的数据伪装成官方示例。
   const allowedFields = [
     "name", "address", "latitude", "longitude", "entrance_tip",
-    "availability", "walk_extra_minutes", "source"
+    "availability", "walk_extra_minutes"
   ];
 
   for (const key of allowedFields) {
@@ -445,10 +461,10 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
     }
   }
 
+  let pricingChanged = false;
   if (lotData.pricing !== undefined) {
-    updates.pricing = typeof lotData.pricing === "string"
-      ? JSON.parse(lotData.pricing)
-      : lotData.pricing;
+    updates.pricing = parseJsonField(lotData.pricing);
+    pricingChanged = canonicalJson(updates.pricing) !== canonicalJson(parseJsonField(existing.pricing) || {});
   }
 
   if (lotData.evidence_photos !== undefined) {
@@ -462,6 +478,18 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
   }
 
   updates.updated_at = new Date().toISOString();
+
+  // 收费规则变了，旧的点赞/踩评价的是旧价格：清空后让其他用户重新确认。
+  if (pricingChanged) {
+    const { error: clearVotesError } = await supabase
+      .from("votes")
+      .delete()
+      .eq("lot_id", id);
+    if (clearVotesError) throw new Error(`updateParkingLot clear votes failed: ${clearVotesError.message}`);
+    updates.upvotes = 0;
+    updates.downvotes = 0;
+    updates.credibility = computeCredibility(0, 0);
+  }
 
   const { data, error } = await supabase
     .from("parking_lots")
@@ -493,6 +521,17 @@ async function getParkingLotById(id) {
 
 async function voteParkingLot(userOpenid, lotId, type) {
   const supabase = getSupabase();
+
+  const { data: lot, error: lotError } = await supabase
+    .from("parking_lots")
+    .select("id, owner_openid")
+    .eq("id", lotId)
+    .maybeSingle();
+  if (lotError) throw new Error(`voteParkingLot select lot failed: ${lotError.message}`);
+  if (!lot) return null;
+  if (getLotOwnerOpenid(lot) === userOpenid) {
+    throw new Error("not authorized: owners cannot vote on their own parking lot");
+  }
 
   // Ensure user exists
   await findOrCreateUser(userOpenid);
@@ -532,14 +571,14 @@ async function voteParkingLot(userOpenid, lotId, type) {
   const downvotes = downvoteRows ? downvoteRows.length : 0;
   const credibility = computeCredibility(upvotes, downvotes);
 
-  // Update parking lot with new counts
+  // Update parking lot with new counts.
+  // 不改 updated_at：它代表收费信息最近一次被维护的时间，投票不算。
   const { error: updateError } = await supabase
     .from("parking_lots")
     .update({
       upvotes,
       downvotes,
-      credibility,
-      updated_at: new Date().toISOString()
+      credibility
     })
     .eq("id", lotId);
 

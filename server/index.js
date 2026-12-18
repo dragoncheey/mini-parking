@@ -140,17 +140,34 @@ function isPublicRoute(method, pathname) {
 // WeChat login
 // ---------------------------------------------------------------------------
 
+function codedError(message, code) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+// 本地开发可以不配微信 AppSecret，此时把 code 当作 openid（mock 登录）。
+// 生产环境绝不能这样做：任何人都能用任意 openid 登录、冒充别人。
+function isMockLoginAllowed(env) {
+  const source = env || process.env;
+  if (source.ALLOW_MOCK_LOGIN === "1") return true;
+  return source.NODE_ENV !== "production";
+}
+
 function wxCode2Session(code) {
   const appid = process.env.WX_APPID;
   const secret = process.env.WX_APP_SECRET;
 
   if (!appid || !secret) {
-    // Mock mode: use code as openid
+    if (!isMockLoginAllowed()) {
+      console.error("[mini-parking server] login:not-configured WX_APPID / WX_APP_SECRET missing in production");
+      return Promise.reject(codedError("login is not configured", "LOGIN_NOT_CONFIGURED"));
+    }
     return Promise.resolve({ openid: code });
   }
 
   return new Promise((resolve, reject) => {
-    const url = `https://api.weixin.qq.com/sns/jscode2session?appid=${appid}&secret=${secret}&js_code=${code}&grant_type=authorization_code`;
+    const url = `https://api.weixin.qq.com/sns/jscode2session?appid=${encodeURIComponent(appid)}&secret=${encodeURIComponent(secret)}&js_code=${encodeURIComponent(code)}&grant_type=authorization_code`;
     https
       .get(url, (res) => {
         let data = "";
@@ -158,8 +175,9 @@ function wxCode2Session(code) {
         res.on("end", () => {
           try {
             const parsed = JSON.parse(data);
-            if (parsed.errcode) {
-              reject(new Error(parsed.errmsg || "wx login failed"));
+            if (parsed.errcode || !parsed.openid) {
+              console.error("[mini-parking server] login:wx-error", { errcode: parsed.errcode, errmsg: parsed.errmsg });
+              reject(codedError("wechat login failed", "WX_LOGIN_FAILED"));
             } else {
               resolve({ openid: parsed.openid, session_key: parsed.session_key });
             }
@@ -423,6 +441,9 @@ async function handleVote(req, res, params, openid) {
     return sendError(res, 400, "type must be 'up' or 'down'", "INVALID_VOTE_TYPE");
   }
   const result = await db.voteParkingLot(openid, params.id, type);
+  if (!result) {
+    return sendError(res, 404, "parking lot not found", "NOT_FOUND");
+  }
   sendJson(res, 200, { data: result });
 }
 
@@ -651,7 +672,7 @@ function createAppServer() {
   return http.createServer(async (req, res) => {
   let pathname = "";
   let method = req.method;
-  let requestId = req.headers["x-request-id"] || "";
+  let requestId = req.headers["x-request-id"] || crypto.randomUUID();
   try {
     pathname = parseUrl(req).pathname;
 
@@ -783,6 +804,12 @@ function createAppServer() {
       stack: err.stack
     });
 
+    if (err.code === "LOGIN_NOT_CONFIGURED") {
+      return sendError(res, 503, "login is temporarily unavailable", "LOGIN_NOT_CONFIGURED", requestId);
+    }
+    if (err.code === "WX_LOGIN_FAILED") {
+      return sendError(res, 401, "wechat login failed, please retry", "WX_LOGIN_FAILED", requestId);
+    }
     if (err.message === "request body too large") {
       return sendError(res, 413, err.message, "BODY_TOO_LARGE", requestId);
     }
@@ -806,7 +833,8 @@ function createAppServer() {
       );
     }
 
-    sendError(res, 500, err.message || "internal server error", "INTERNAL_ERROR", requestId);
+    // 详细原因只写服务端日志（见上方 request:error），不返回给客户端。
+    sendError(res, 500, "internal server error", "INTERNAL_ERROR", requestId);
   }
   });
 }
@@ -824,6 +852,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  isMockLoginAllowed,
   createAppServer,
   startServer
 };

@@ -324,7 +324,7 @@ Page({
       isEditing: true,
       editId,
       pageTitle: "编辑停车场",
-      introText: "你正在维护自己上报的停车场。保存修改后，旧的点赞/踩会清空，可信度会回到 50，等待其他用户重新确认。",
+      introText: "你正在编辑自己分享的停车场。如果改了收费规则，旧的点赞/踩会清空，可信度回到初始值，等待其他车主重新确认。",
       saveButtonText: "保存修改",
       availabilityIndex,
       availabilityLabel: availabilityOptions[availabilityIndex].label,
@@ -337,7 +337,7 @@ Page({
       photoCount: photos.length,
       recognitionStatus: evidence.recognitionStatus || (photos.length ? "已采集，待复核" : "未采集照片"),
       recognitionHint: photos.length
-        ? "已载入原有现场图片。修改保存后可信度将重置。"
+        ? "已载入原有现场图片。改了收费规则时可信度会重置。"
         : "可补充拍摄入口或收费牌，帮助其他用户复核。",
       recognitionWarnings: warnings,
       recognitionWarningText: warnings.join("；"),

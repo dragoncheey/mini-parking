@@ -108,6 +108,11 @@
   color: #1a7f64;
 }
 
+.fee-value.is-unknown {
+  font-size: 44rpx;
+  color: #9aa5a1;
+}
+
 .fee-reason {
   margin-top: 8rpx;
   font-size: 25rpx;

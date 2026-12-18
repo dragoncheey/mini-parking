@@ -4,11 +4,17 @@ const {
   describePricing,
   describePricingForVehicle,
   formatDuration,
-  formatMoney
+  formatMoney,
+  isPricingKnown
 } = require("./pricing");
 const { calculateDistanceMeters, estimateWalkingMinutes, formatDistance } = require("./location");
 
 const RECOMMENDATION_PAGE_SIZE = 10;
+// 新停车场的初始可信度，与 server/db.js computeCredibility(0, 0) 保持一致。
+const INITIAL_CONFIDENCE = 60;
+// 价格未知的停车场排在所有有价格的停车场之后。
+const UNKNOWN_PRICE_SCORE_OFFSET = 100000;
+const UNKNOWN_PRICE_TEXT = "价格待补充";
 
 function daysSince(dateText) {
   const timestamp = Date.parse(dateText);
@@ -39,7 +45,9 @@ function confidencePenalty(confidence) {
 function collectTags(lot, fee, cheapestFee, walkingMinutes) {
   const tags = [];
 
-  if (fee === 0) {
+  if (!lot.priceKnown) {
+    tags.push(UNKNOWN_PRICE_TEXT);
+  } else if (fee === 0) {
     tags.push("当前时长免费");
   } else if (fee === cheapestFee) {
     tags.push("费用最低");
@@ -49,7 +57,8 @@ function collectTags(lot, fee, cheapestFee, walkingMinutes) {
     tags.push("步行近");
   }
 
-  if ((lot.confidence || 0) < 65) {
+  // 只有可信度跌破初始值（有人踩过）才提示复核
+  if (Number.isFinite(Number(lot.confidence)) && Number(lot.confidence) < INITIAL_CONFIDENCE) {
     tags.push("建议复核");
   }
 
@@ -59,7 +68,9 @@ function collectTags(lot, fee, cheapestFee, walkingMinutes) {
 function buildReason(item, cheapestFee) {
   const parts = [];
 
-  if (item.fee === 0) {
+  if (!item.priceKnown) {
+    parts.push("收费规则待补充");
+  } else if (item.fee === 0) {
     parts.push(`${item.durationText}内预计免费`);
   } else {
     parts.push(`${item.durationText}预计${item.feeText}`);
@@ -67,7 +78,7 @@ function buildReason(item, cheapestFee) {
 
   parts.push(`步行约${item.walkingMinutes}分钟`);
 
-  if (item.fee > cheapestFee) {
+  if (item.priceKnown && item.fee > cheapestFee) {
     parts.push("但距离或可信度更均衡");
   }
 
@@ -100,10 +111,13 @@ function recommendParkingLots(options) {
     const measuredDistance = calculateDistanceMeters(destination, targetLocation);
     const distanceMeters = measuredDistance == null ? lot.distanceHintMeters : measuredDistance;
     const walkingMinutes = estimateWalkingMinutes(distanceMeters, lot.access && lot.access.walkingPenaltyMinutes);
-    const fee = vehicleType
-      ? calculateParkingFeeForVehicle(durationMinutes, lot.pricing, vehicleType)
-      : calculateParkingFee(durationMinutes, lot.pricing);
-    const score = fee
+    const priceKnown = isPricingKnown(lot.pricing, vehicleType);
+    const fee = !priceKnown
+      ? null
+      : vehicleType
+        ? calculateParkingFeeForVehicle(durationMinutes, lot.pricing, vehicleType)
+        : calculateParkingFee(durationMinutes, lot.pricing);
+    const score = (priceKnown ? fee : UNKNOWN_PRICE_SCORE_OFFSET)
       + walkingMinutes * walkMinuteValue
       + confidencePenalty(lot.confidence)
       + freshnessPenalty(lot.updatedAt);
@@ -111,7 +125,8 @@ function recommendParkingLots(options) {
     return {
       ...lot,
       fee,
-      feeText: formatMoney(fee),
+      priceKnown,
+      feeText: priceKnown ? formatMoney(fee) : UNKNOWN_PRICE_TEXT,
       durationText: formatDuration(durationMinutes),
       distanceMeters,
       distanceText: formatDistance(distanceMeters),
@@ -124,13 +139,15 @@ function recommendParkingLots(options) {
     };
   }).filter((item) => isWithinSearchRadius(item.distanceMeters, searchRadiusMeters));
 
-  const cheapestFee = priced.reduce((min, item) => Math.min(min, item.fee), Infinity);
+  const cheapestFee = priced.reduce((min, item) => (item.priceKnown ? Math.min(min, item.fee) : min), Infinity);
   const sorted = priced
     .map((item) => ({
       ...item,
       tags: collectTags(item, item.fee, cheapestFee, item.walkingMinutes)
     }))
-    .sort((a, b) => a.score - b.score || a.fee - b.fee || a.walkingMinutes - b.walkingMinutes)
+    .sort((a, b) => a.score - b.score
+      || getFiniteNumber(a.fee, Infinity) - getFiniteNumber(b.fee, Infinity)
+      || a.walkingMinutes - b.walkingMinutes)
     .map((item, index) => ({
       ...item,
       rank: index + 1,
@@ -143,6 +160,9 @@ function recommendParkingLots(options) {
 }
 
 function getFiniteNumber(value, fallback) {
+  if (value === null || value === undefined || value === "") {
+    return fallback;
+  }
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
 }
@@ -194,7 +214,11 @@ function buildRecommendationSummary(recommendations) {
   }
 
   const best = recommendations[0];
-  const cheapest = recommendations.reduce((current, item) => (item.fee < current.fee ? item : current), best);
+  const priced = recommendations.filter((item) => item.priceKnown !== false);
+  if (!priced.length) {
+    return `附近停车场的收费规则都还没补充，${best.name} 距离最合适。`;
+  }
+  const cheapest = priced.reduce((current, item) => (item.fee < current.fee ? item : current), priced[0]);
 
   if (best.id === cheapest.id) {
     return `综合推荐 ${best.name}：${best.reason}。`;
@@ -204,7 +228,9 @@ function buildRecommendationSummary(recommendations) {
 }
 
 module.exports = {
+  INITIAL_CONFIDENCE,
   RECOMMENDATION_PAGE_SIZE,
+  UNKNOWN_PRICE_TEXT,
   buildRecommendationSummary,
   paginateRecommendations,
   recommendParkingLots,

@@ -139,6 +139,7 @@ function isQuickDuration(minutes) {
 }
 
 function priceBubbleText(lot) {
+  if (!lot.priceKnown) return "价格?";
   return lot.fee === 0 ? "免费" : `¥${lot.fee}`;
 }
 
@@ -330,7 +331,7 @@ Page({
 
   applyRecommendations(recommendations, destination) {
     const cheapest = recommendations.reduce(
-      (min, item) => (min === null || item.fee < min.fee ? item : min),
+      (min, item) => (item.priceKnown && (min === null || item.fee < min.fee) ? item : min),
       null
     );
     const filtered = this.data.parkingScope !== "all";
