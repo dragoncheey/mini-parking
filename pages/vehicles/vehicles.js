@@ -148,6 +148,10 @@ Page({
       vehicles = (await asyncGetUserVehicles()).map(decorateVehicle);
     } catch (e) {
       console.error("refresh vehicles error:", e.message);
+      if (e.sessionExpired) {
+        this.setData({ loading: false, isLoggedIn: false, loginRequired: true, vehicles: [] });
+        return;
+      }
       wx.showToast({ title: "加载车辆失败", icon: "none" });
     } finally {
       this.setData({ loading: false });

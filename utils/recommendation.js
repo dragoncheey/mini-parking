@@ -15,6 +15,10 @@ const INITIAL_CONFIDENCE = 60;
 // 价格未知的停车场排在所有有价格的停车场之后。
 const UNKNOWN_PRICE_SCORE_OFFSET = 100000;
 const UNKNOWN_PRICE_TEXT = "价格待补充";
+const REPORTED_TAG_TEXT = "有车主反馈";
+// 每条未处理反馈加的排序惩罚（最多算 3 条），与 1 元费用同量级。
+const REPORT_PENALTY_PER_REPORT = 2;
+const MAX_PENALIZED_REPORTS = 3;
 
 function daysSince(dateText) {
   const timestamp = Date.parse(dateText);
@@ -55,6 +59,10 @@ function collectTags(lot, fee, cheapestFee, walkingMinutes) {
 
   if (walkingMinutes <= 5) {
     tags.push("步行近");
+  }
+
+  if (Number(lot.openReports) > 0) {
+    tags.push(REPORTED_TAG_TEXT);
   }
 
   // 只有可信度跌破初始值（有人踩过）才提示复核
@@ -120,7 +128,8 @@ function recommendParkingLots(options) {
     const score = (priceKnown ? fee : UNKNOWN_PRICE_SCORE_OFFSET)
       + walkingMinutes * walkMinuteValue
       + confidencePenalty(lot.confidence)
-      + freshnessPenalty(lot.updatedAt);
+      + freshnessPenalty(lot.updatedAt)
+      + Math.min(Number(lot.openReports) || 0, MAX_PENALIZED_REPORTS) * REPORT_PENALTY_PER_REPORT;
 
     return {
       ...lot,
@@ -231,6 +240,7 @@ module.exports = {
   INITIAL_CONFIDENCE,
   RECOMMENDATION_PAGE_SIZE,
   UNKNOWN_PRICE_TEXT,
+  REPORTED_TAG_TEXT,
   buildRecommendationSummary,
   paginateRecommendations,
   recommendParkingLots,

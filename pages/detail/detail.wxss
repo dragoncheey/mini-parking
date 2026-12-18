@@ -337,3 +337,39 @@
   font-size: 26rpx;
   color: #8a9692;
 }
+
+/* 车主反馈 */
+.report-box {
+  margin-top: 24rpx;
+  padding: 20rpx 22rpx;
+  border-radius: 18rpx;
+  background: #fff1e6;
+  display: flex;
+  flex-direction: column;
+}
+
+.report-title {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #b4521c;
+  line-height: 1.5;
+}
+
+.report-note {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #6b4a36;
+  line-height: 1.5;
+}
+
+.report-hint {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #9a6a4e;
+}
+
+.report-link {
+  margin-top: 22rpx;
+  font-size: 25rpx;
+  color: #1a7f64;
+}

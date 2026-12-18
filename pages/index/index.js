@@ -15,6 +15,13 @@ const { openParkingLocation, requestCurrentLocation } = require("../../utils/loc
 const app = getApp();
 const DESTINATION_KEY = "parkingDestination";
 const SEARCH_RADIUS_METERS = 3000;
+// 3 公里内结果太少时自动放大一次搜索范围，避免一上来就是空列表。
+const WIDE_SEARCH_RADIUS_METERS = 10000;
+const MIN_RESULTS_BEFORE_WIDENING = 3;
+
+function radiusText(meters) {
+  return `${Math.round(meters / 1000)} 公里`;
+}
 const DEFAULT_DURATION_MINUTES = 30;
 const MIN_DURATION_MINUTES = 1;
 const MAX_DURATION_DAYS = 7;
@@ -81,6 +88,10 @@ function searchableText(parts) {
 }
 
 function detectParkingType(lot) {
+  // 新数据由上报人选择类型；老数据没有这个字段时才按名称关键词推测。
+  if (lot && (lot.parkingType === "street" || lot.parkingType === "offstreet")) {
+    return lot.parkingType;
+  }
   const tags = lot && lot.access && Array.isArray(lot.access.tags)
     ? lot.access.tags.join(" ")
     : "";
@@ -178,6 +189,9 @@ Page({
     visibleRecommendationLimit: RECOMMENDATION_PAGE_SIZE,
     hasRecommendations: false,
     hasMoreRecommendations: false,
+    searchRadiusMeters: SEARCH_RADIUS_METERS,
+    searchRadiusText: radiusText(SEARCH_RADIUS_METERS),
+    radiusWidened: false,
     cheapestFeeText: "",
     selectedLotId: "",
     scrollIntoId: "",
@@ -252,6 +266,7 @@ Page({
       console.error("refreshVehicle error:", error.message);
       app.globalData.currentVehicle = null;
       this.setData({ currentVehicle: null, currentVehicleText: "" });
+      if (error.sessionExpired) this.restoreLogin();
     }
   },
 
@@ -300,6 +315,19 @@ Page({
     let lots;
     try {
       lots = await asyncGetAllParkingLots(destination.latitude, destination.longitude, SEARCH_RADIUS_METERS);
+      let searchRadiusMeters = SEARCH_RADIUS_METERS;
+      if (lots.length < MIN_RESULTS_BEFORE_WIDENING) {
+        const wideLots = await asyncGetAllParkingLots(destination.latitude, destination.longitude, WIDE_SEARCH_RADIUS_METERS);
+        if (wideLots.length > lots.length) {
+          lots = wideLots;
+          searchRadiusMeters = WIDE_SEARCH_RADIUS_METERS;
+        }
+      }
+      this.setData({
+        searchRadiusMeters,
+        searchRadiusText: radiusText(searchRadiusMeters),
+        radiusWidened: searchRadiusMeters > SEARCH_RADIUS_METERS
+      });
     } catch (e) {
       console.error("refreshRecommendations error:", e.message);
       this.clearRecommendations({
@@ -322,7 +350,7 @@ Page({
       lots: scopedLots,
       durationMinutes: this.data.durationMinutes,
       destination,
-      searchRadiusMeters: SEARCH_RADIUS_METERS,
+      searchRadiusMeters: this.data.searchRadiusMeters,
       vehicleType: this.data.currentVehicle ? this.data.currentVehicle.vehicleType : "",
       preferences: { walkMinuteValue: 0.8 }
     });
@@ -346,8 +374,8 @@ Page({
       scrollIntoId: "",
       emptyTitle: "附近还没有停车场数据",
       emptyText: filtered
-        ? `目的地 3 公里内没有「${this.data.parkingScopeText}」，换个类型看看。`
-        : "目的地 3 公里内暂无收录。去过附近的话，欢迎分享一个停车场。",
+        ? `目的地 ${this.data.searchRadiusText}内没有「${this.data.parkingScopeText}」，换个类型看看。`
+        : `目的地 ${this.data.searchRadiusText}内暂无收录。去过附近的话，欢迎分享一个停车场。`,
       ...this.buildMapState(destination, recommendations, "")
     });
   },

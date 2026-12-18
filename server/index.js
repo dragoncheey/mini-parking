@@ -361,6 +361,34 @@ async function handleLogin(req, res) {
   sendJson(res, 200, { token, user });
 }
 
+const MAX_NICKNAME_LENGTH = 20;
+
+async function handleUpdateProfile(req, res, openid) {
+  const body = await readJsonBody(req);
+  const updates = {};
+
+  if (body.nickname !== undefined) {
+    const nickname = String(body.nickname || "").trim().slice(0, MAX_NICKNAME_LENGTH);
+    if (!nickname) {
+      return sendError(res, 400, "nickname is required", "NICKNAME_REQUIRED");
+    }
+    updates.nickname = nickname;
+  }
+
+  if (body.avatarUrl !== undefined) {
+    const avatarUrl = String(body.avatarUrl || "").trim();
+    if (avatarUrl && !/^https?:\/\//.test(avatarUrl)) {
+      return sendError(res, 400, "avatarUrl must be an uploaded image url", "INVALID_AVATAR_URL");
+    }
+    updates.avatarUrl = avatarUrl;
+  }
+
+  await db.findOrCreateUser(openid);
+  const user = await db.updateUserProfile(openid, updates);
+  await db.syncOwnerProfile(openid, updates);
+  sendJson(res, 200, { user });
+}
+
 async function handleListParkingLots(req, res) {
   const url = parseUrl(req);
   const latitude = url.searchParams.get("latitude");
@@ -390,13 +418,14 @@ async function handleGetParkingLot(req, res, params, openid) {
     if (vote) userVote = vote.type;
   }
 
-  sendJson(res, 200, { data: lot, userVote });
+  const reports = await db.getOpenReportSummary(params.id);
+  sendJson(res, 200, { data: lot, userVote, reports });
 }
 
 async function handleCreateParkingLot(req, res, openid) {
   const body = await readJsonBody(req);
   const { name, address, latitude, longitude, entrance_tip, availability,
-    walk_extra_minutes, pricing, evidence_photos } = body;
+    walk_extra_minutes, pricing, evidence_photos, parking_type } = body;
 
   if (!name || latitude == null || longitude == null) {
     return sendError(res, 400, "name, latitude, longitude are required", "MISSING_FIELDS");
@@ -413,6 +442,7 @@ async function handleCreateParkingLot(req, res, openid) {
     longitude,
     entrance_tip: entrance_tip || "",
     availability: availability || "unknown",
+    parking_type: db.normalizeParkingType(parking_type),
     walk_extra_minutes: walk_extra_minutes || 0,
     pricing: pricing || {},
     evidence_photos: evidence_photos || [],
@@ -445,6 +475,26 @@ async function handleVote(req, res, params, openid) {
     return sendError(res, 404, "parking lot not found", "NOT_FOUND");
   }
   sendJson(res, 200, { data: result });
+}
+
+async function handleReport(req, res, params, openid) {
+  const { type, note } = await readJsonBody(req);
+  if (!db.REPORT_TYPES.includes(type)) {
+    return sendError(res, 400, `type must be one of ${db.REPORT_TYPES.join(", ")}`, "INVALID_REPORT_TYPE");
+  }
+  const result = await db.reportParkingLot(openid, params.id, type, note);
+  if (!result) {
+    return sendError(res, 404, "parking lot not found", "NOT_FOUND");
+  }
+  sendJson(res, 201, { data: result });
+}
+
+async function handleDeleteParkingLot(req, res, params, openid) {
+  const deleted = await db.deleteParkingLot(params.id, openid);
+  if (!deleted) {
+    return sendError(res, 404, "parking lot not found", "NOT_FOUND");
+  }
+  sendJson(res, 200, { success: true });
 }
 
 async function handleListVehicles(req, res, openid) {
@@ -690,7 +740,7 @@ function createAppServer() {
         routes: ["/health", "/api/recognize-parking", "/api/login",
           "/api/parking-lots", "/api/parking-lots/:id",
           "/api/parking-lots/:id/vote", "/api/vehicles",
-          "/api/vehicles/:id", "/api/upload"]
+          "/api/parking-lots/:id/reports", "/api/vehicles/:id", "/api/upload", "/api/profile"]
       });
       return;
     }
@@ -758,6 +808,26 @@ function createAppServer() {
     params = matchRoute("/api/parking-lots/:id/vote", "POST", method, pathname);
     if (params) {
       await handleVote(req, res, params, openid);
+      return;
+    }
+
+    // PUT /api/profile (auth required)
+    if (method === "PUT" && pathname === "/api/profile") {
+      await handleUpdateProfile(req, res, openid);
+      return;
+    }
+
+    // POST /api/parking-lots/:id/reports (auth required)
+    params = matchRoute("/api/parking-lots/:id/reports", "POST", method, pathname);
+    if (params) {
+      await handleReport(req, res, params, openid);
+      return;
+    }
+
+    // DELETE /api/parking-lots/:id (auth required, owner only)
+    params = matchRoute("/api/parking-lots/:id", "DELETE", method, pathname);
+    if (params) {
+      await handleDeleteParkingLot(req, res, params, openid);
       return;
     }
 

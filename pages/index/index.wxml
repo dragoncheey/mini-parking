@@ -88,7 +88,7 @@
     </view>
 
     <view wx:if="{{hasRecommendations}}" class="result-summary">
-      <text>3 公里内 <text class="summary-strong">{{recommendations.length}}</text> 个停车场 · 停 {{durationText}}</text>
+      <text>{{radiusWidened ? '附近较少，已扩大到' : ''}}{{searchRadiusText}}内 <text class="summary-strong">{{recommendations.length}}</text> 个停车场 · 停 {{durationText}}</text>
       <text wx:if="{{cheapestFeeText}}" class="summary-cheapest">最低 {{cheapestFeeText}}</text>
     </view>
 
@@ -140,7 +140,7 @@
                   wx:for="{{item.tags}}"
                   wx:for-item="tag"
                   wx:key="*this"
-                  class="lot-tag {{tag === '建议复核' || tag === '价格待补充' ? 'is-warn' : ''}}"
+                  class="lot-tag {{tag === '建议复核' || tag === '价格待补充' || tag === '有车主反馈' ? 'is-warn' : ''}}"
                 >{{tag}}</text>
                 <text class="lot-trust">可信度 {{item.confidence}}</text>
               </view>

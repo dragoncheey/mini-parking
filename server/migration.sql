@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS parking_lots (
   owner_nickname TEXT DEFAULT '',
   owner_avatar TEXT DEFAULT '',
   source TEXT DEFAULT 'user',
+  parking_type TEXT NOT NULL DEFAULT 'unknown' CHECK (parking_type IN ('unknown','offstreet','street')),
+  open_reports INTEGER NOT NULL DEFAULT 0,
   upvotes INTEGER DEFAULT 0,
   downvotes INTEGER DEFAULT 0,
   credibility DOUBLE PRECISION DEFAULT 60,
@@ -43,6 +45,17 @@ CREATE TABLE IF NOT EXISTS votes (
   type TEXT NOT NULL CHECK (type IN ('up', 'down')),
   created_at TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE(user_openid, lot_id)
+);
+
+-- 车主反馈表
+CREATE TABLE IF NOT EXISTS lot_reports (
+  id BIGSERIAL PRIMARY KEY,
+  lot_id TEXT NOT NULL REFERENCES parking_lots(id) ON DELETE CASCADE,
+  user_openid TEXT NOT NULL REFERENCES users(openid),
+  type TEXT NOT NULL CHECK (type IN ('price_wrong', 'closed', 'location_wrong', 'other')),
+  note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  resolved_at TIMESTAMPTZ
 );
 
 -- 车辆表
@@ -73,3 +86,4 @@ $$ LANGUAGE sql STABLE;
 CREATE INDEX IF NOT EXISTS idx_parking_lots_location ON parking_lots(latitude, longitude);
 CREATE INDEX IF NOT EXISTS idx_votes_lot ON votes(lot_id);
 CREATE INDEX IF NOT EXISTS idx_vehicles_user ON vehicles(user_openid);
+CREATE INDEX IF NOT EXISTS idx_lot_reports_open ON lot_reports(lot_id) WHERE resolved_at IS NULL;

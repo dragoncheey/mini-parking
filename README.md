@@ -1,6 +1,6 @@
 # 省心停车微信小程序
 
-一个原生微信小程序 MVP。用户登录后输入或选择目的地，系统在目的地 3 公里内，根据预计停车时长、费用规则、步行距离、车位情况和数据可信度，推荐更合适的停车场。
+一个原生微信小程序 MVP。用户登录后输入或选择目的地，系统在目的地 3 公里内（结果太少时自动扩大到 10 公里），根据预计停车时长、费用规则、步行距离和数据可信度，推荐更合适的停车场。
 
 ## 已实现
 
@@ -8,7 +8,7 @@
 - 用户可通过 `wx.login` 建立登录态，后续可接后端换取 openid/session。
 - 通过微信地图选点或当前位置设置目的地，并只推荐目的地 3 公里内的停车场。
 - 首页使用微信内嵌 `map` 组件展示目的地和候选停车场 marker。
-- 综合推荐不只按价格排序，会叠加步行距离、车位紧张度、数据新鲜度和可信度。
+- 综合推荐不只按价格排序，会叠加步行距离、数据新鲜度和可信度。
 - 支持手动录入/用户分享停车场数据，数据通过线上 API 持久化到 Supabase。
 - 登录用户才允许上报停车场；停车场会展示上报用户头像/昵称作为数据来源。
 - 支持车辆管理，可录入新能源小型车和燃油小型车车牌，并选择当前车辆。
@@ -102,7 +102,8 @@ Tencent CloudBase is no longer part of the production runtime.
 - `pricing.flatDurationMinutes` / `pricing.flatPrice` / `pricing.flatRepeat`：按次或 24 小时包段收费，例如 24 小时 10 元。
 - `pricing.ladder`：阶梯计费。
 - `pricing.pricingByVehicle.new_energy` / `pricing.pricingByVehicle.fuel`：按车型覆盖默认收费规则；未填写的字段会继承默认规则。
-- `availability`：`high`、`medium`、`low`、`unknown`。
+- `availability`：`high`、`medium`、`low`、`unknown`。历史字段，新分享不再填写，也不参与推荐。
+- `parking_type`：`offstreet`（停车场/车库）、`street`（路边停车位）、`unknown`（老数据，按名称推测）。
 - `evidence.photos`：拍照/上传的收费牌或入口证据。
 - `evidence.recognitionStatus`：识别/复核状态。
 - `evidence.recognitionWarnings`：模型或 mock 识别给出的复核提示。

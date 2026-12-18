@@ -28,6 +28,36 @@ function clearToken() {
   }
 }
 
+// 与 utils/storage.js 中的登录态 key 保持一致（这里不 require storage，避免循环依赖）。
+const LOGIN_STATE_KEY = "parkingLoginState";
+const CURRENT_USER_KEY = "parkingCurrentUser";
+const SESSION_EXPIRED_TOAST_INTERVAL_MS = 10000;
+let lastSessionExpiredToastAt = 0;
+
+// 带着 token 却收到 401：token 已过期或失效。清掉本地登录态，各页面下次刷新就会显示未登录。
+function handleUnauthorizedResponse(statusCode, sentToken, path) {
+  if (statusCode !== 401 || !sentToken || path === "/api/login") {
+    return false;
+  }
+  clearToken();
+  try {
+    wx.removeStorageSync(LOGIN_STATE_KEY);
+    wx.removeStorageSync(CURRENT_USER_KEY);
+  } catch (e) {
+    // ignore
+  }
+  const now = Date.now();
+  if (now - lastSessionExpiredToastAt > SESSION_EXPIRED_TOAST_INTERVAL_MS) {
+    lastSessionExpiredToastAt = now;
+    try {
+      wx.showToast({ title: "登录已过期，请在“我的”重新登录", icon: "none", duration: 2500 });
+    } catch (e) {
+      // ignore
+    }
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Request helpers
 // ---------------------------------------------------------------------------
@@ -224,6 +254,7 @@ function request(method, path, data, options) {
         } else {
           const error = buildApiError(res, "请求失败");
           error.requestId = error.requestId || requestId;
+          error.sessionExpired = handleUnauthorizedResponse(res.statusCode, Boolean(header.Authorization), path);
           console.error("[mini-parking api] wx.request:api-bad-response", {
             requestId,
             path,
@@ -267,6 +298,11 @@ async function login(code, userInfo) {
   return res;
 }
 
+async function updateProfile(profile) {
+  const res = await request("PUT", "/api/profile", profile || {});
+  return res.user || null;
+}
+
 // ---------------------------------------------------------------------------
 // Parking lots
 // ---------------------------------------------------------------------------
@@ -286,7 +322,8 @@ async function getParkingLotDetail(id) {
   const res = await request("GET", path);
   return {
     lot: res.data || null,
-    userVote: res.userVote || null
+    userVote: res.userVote || null,
+    reports: res.reports || { total: 0, byType: {}, latest: [] }
   };
 }
 
@@ -305,6 +342,17 @@ async function voteParkingLot(lotId, type) {
   const path = "/api/parking-lots/" + encodeURIComponent(lotId) + "/vote";
   const res = await request("POST", path, { type });
   return res.data || {};
+}
+
+async function reportParkingLot(lotId, type, note) {
+  const path = "/api/parking-lots/" + encodeURIComponent(lotId) + "/reports";
+  const res = await request("POST", path, { type, note: note || "" });
+  return res.data || {};
+}
+
+async function deleteParkingLot(lotId) {
+  const res = await request("DELETE", "/api/parking-lots/" + encodeURIComponent(lotId));
+  return res.success === true;
 }
 
 // ---------------------------------------------------------------------------
@@ -403,6 +451,7 @@ async function uploadImage(filePath, options) {
           }
           const error = new Error(data.error || "图片上传失败");
           error.statusCode = res.statusCode;
+          error.sessionExpired = handleUnauthorizedResponse(res.statusCode, Boolean(header.Authorization), path);
           error.code = data.code || "";
           error.requestId = data.requestId || requestId;
           console.error("[mini-parking api] upload:file-bad-response", {
@@ -439,11 +488,14 @@ module.exports = {
   clearToken,
   request,
   login,
+  updateProfile,
   getParkingLots,
   getParkingLotDetail,
   createParkingLot,
   updateParkingLot,
   voteParkingLot,
+  reportParkingLot,
+  deleteParkingLot,
   getVehicles,
   addVehicle,
   updateVehicle,

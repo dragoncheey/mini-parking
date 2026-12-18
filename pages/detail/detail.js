@@ -1,4 +1,25 @@
-const { getLoggedInUser, asyncGetCurrentVehicle, asyncGetParkingLotDetail, asyncVoteParkingLot } = require("../../utils/storage");
+const {
+  getLoggedInUser,
+  asyncGetCurrentVehicle,
+  asyncGetParkingLotDetail,
+  asyncVoteParkingLot,
+  asyncReportParkingLot,
+  asyncDeleteParkingLot
+} = require("../../utils/storage");
+
+const REPORT_OPTIONS = [
+  { type: "price_wrong", label: "收费变了" },
+  { type: "closed", label: "停车场关了/不对外" },
+  { type: "location_wrong", label: "位置或入口不对" },
+  { type: "other", label: "其他问题" }
+];
+
+function buildReportSummaryText(byType) {
+  return REPORT_OPTIONS
+    .filter((option) => byType && byType[option.type])
+    .map((option) => `${option.label} ${byType[option.type]}`)
+    .join("、");
+}
 const { recommendParkingLots } = require("../../utils/recommendation");
 const { openParkingLocation } = require("../../utils/location");
 
@@ -22,6 +43,8 @@ Page({
     userVote: null,
     voteUp: 0,
     voteDown: 0,
+    reportSummary: { total: 0, byType: {}, latest: [] },
+    reportSummaryText: "",
     loading: true
   },
 
@@ -48,11 +71,13 @@ Page({
     this.setData({ loading: true });
     let lot = null;
     let userVote = null;
+    let reportSummary = { total: 0, byType: {}, latest: [] };
 
     try {
       const result = await asyncGetParkingLotDetail(id);
       lot = result.lot;
       userVote = result.userVote;
+      reportSummary = result.reports || reportSummary;
     } catch (e) {
       console.error("loadDetail error:", e.message);
       wx.showToast({ title: "加载失败，请检查网络", icon: "none" });
@@ -102,6 +127,8 @@ Page({
       upVoteClass: upClass,
       downVoteClass: downClass,
       userVote: userVote || null,
+      reportSummary,
+      reportSummaryText: buildReportSummaryText(reportSummary.byType),
       voteUp: (lot.voteStats && lot.voteStats.up) || 0,
       voteDown: (lot.voteStats && lot.voteStats.down) || 0
     });
@@ -109,6 +136,91 @@ Page({
 
   openNavigation() {
     openParkingLocation(this.data.lot);
+  },
+
+  openOwnerMenu() {
+    wx.showActionSheet({
+      itemList: ["编辑信息", "删除这个停车场"],
+      success: (res) => {
+        if (res.tapIndex === 0) this.goEdit();
+        if (res.tapIndex === 1) this.confirmDelete();
+      }
+    });
+  },
+
+  confirmDelete() {
+    const lot = this.data.lot;
+    if (!lot || !lot.canEdit) return;
+    wx.showModal({
+      title: "删除停车场",
+      content: `确定删除「${lot.name}」吗？它的评价和反馈会一起删除，无法恢复。`,
+      confirmText: "删除",
+      confirmColor: "#d4380d",
+      success: async (res) => {
+        if (!res.confirm) return;
+        try {
+          await asyncDeleteParkingLot(lot.id);
+          app.globalData.parkingLotsDirty = true;
+          wx.showToast({ title: "已删除", icon: "success" });
+          setTimeout(() => {
+            if (getCurrentPages().length > 1) {
+              wx.navigateBack();
+            } else {
+              wx.reLaunch({ url: "/pages/index/index" });
+            }
+          }, 600);
+        } catch (error) {
+          console.error("delete lot failed:", error.message);
+          if (!error.sessionExpired) wx.showToast({ title: "删除失败，请重试", icon: "none" });
+        }
+      }
+    });
+  },
+
+  reportProblem() {
+    const lot = this.data.lot;
+    if (!lot) return;
+    if (!getLoggedInUser()) {
+      wx.showModal({
+        title: "登录后才能反馈",
+        content: "反馈会提醒上报人更新，也会提示其他车主注意。",
+        confirmText: "去登录",
+        success: (res) => {
+          if (res.confirm) wx.navigateTo({ url: "/pages/profile/profile" });
+        }
+      });
+      return;
+    }
+    wx.showActionSheet({
+      itemList: REPORT_OPTIONS.map((option) => option.label),
+      success: (res) => {
+        const option = REPORT_OPTIONS[res.tapIndex];
+        if (!option) return;
+        wx.showModal({
+          title: option.label,
+          editable: true,
+          placeholderText: option.type === "price_wrong" ? "现在怎么收费？例如：每小时 8 元" : "补充说明（选填）",
+          confirmText: "提交",
+          success: async (modalRes) => {
+            if (!modalRes.confirm) return;
+            await this.submitReport(option.type, modalRes.content || "");
+          }
+        });
+      }
+    });
+  },
+
+  async submitReport(type, note) {
+    const lot = this.data.lot;
+    try {
+      await asyncReportParkingLot(lot.id, type, note);
+      app.globalData.parkingLotsDirty = true;
+      wx.showToast({ title: "已反馈，谢谢", icon: "success" });
+      this.loadDetail(this._lotId, this._durationMinutes);
+    } catch (error) {
+      console.error("report failed:", error.message);
+      if (!error.sessionExpired) wx.showToast({ title: "反馈失败，请重试", icon: "none" });
+    }
   },
 
   goEdit() {

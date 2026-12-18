@@ -350,3 +350,33 @@
   font-weight: 700;
   text-align: center;
 }
+
+/* 头像昵称编辑 */
+.avatar-picker {
+  position: relative;
+  padding: 0;
+  margin: 0;
+  line-height: normal;
+  border-radius: 50%;
+}
+
+.avatar-edit-badge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 30rpx;
+  line-height: 30rpx;
+  text-align: center;
+  font-size: 18rpx;
+  font-weight: 400;
+  color: #ffffff;
+  background: rgba(23, 32, 30, 0.45);
+}
+
+.profile-name-input {
+  height: 56rpx;
+  min-height: 56rpx;
+  color: inherit;
+  border-bottom: 2rpx dashed rgba(255, 255, 255, 0.4);
+}

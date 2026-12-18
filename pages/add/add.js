@@ -32,10 +32,23 @@ const chargeTypeOptions = [
   { label: "阶梯计费", value: "ladder", hint: "例如：前 2 小时每小时 5 元，之后每小时 8 元" }
 ];
 
+// 空字符串按“没填”处理，返回 fallback；否则 Number("") 会变成 0，把没填的价格存成免费。
 function numberFromForm(value, fallback) {
+  if (value === null || value === undefined || String(value).trim() === "") {
+    return fallback;
+  }
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
 }
+
+function isBlank(value) {
+  return value === null || value === undefined || String(value).trim() === "";
+}
+
+const parkingTypeOptions = [
+  { label: "停车场/车库", value: "offstreet" },
+  { label: "路边停车位", value: "street" }
+];
 
 function textValue(value) {
   return value == null ? "" : `${value}`;
@@ -65,7 +78,7 @@ function normalizeLadderRows(ladder) {
     id: step.id || `tier-${index + 1}`,
     untilMinutes: step.untilMinutes == null ? "" : textValue(step.untilMinutes),
     billingUnitMinutes: textValue(step.billingUnitMinutes || 60),
-    unitPrice: textValue(step.unitPrice || 0)
+    unitPrice: optionalTextValue(step.unitPrice)
   }));
 }
 
@@ -145,7 +158,8 @@ function buildEmptyForm() {
     name: "", address: "", entrance: "",
     latitude: "", longitude: "",
     chargeType: "hourly",
-    freeMinutes: "60", billingUnitMinutes: "60", unitPrice: "5", maxDailyPrice: "", minCharge: "", notes: "",
+    parkingType: "",
+    freeMinutes: "", billingUnitMinutes: "60", unitPrice: "", maxDailyPrice: "", minCharge: "", notes: "",
     flatDurationMinutes: "1440", flatPrice: "", flatRepeat: true,
     ladderRows: defaultLadderRows(),
     newEnergyEnabled: false,
@@ -169,14 +183,15 @@ function formFromLot(lot) {
     entrance: textValue(access.entrance),
     latitude: textValue(location.latitude),
     longitude: textValue(location.longitude),
+    parkingType: lot.parkingType && lot.parkingType !== "unknown" ? lot.parkingType : "",
     chargeType: textValue(pricing.chargeType || "hourly"),
     freeMinutes: textValue(pricing.freeMinutes || 0),
     billingUnitMinutes: textValue(pricing.billingUnitMinutes || 60),
-    unitPrice: textValue(pricing.unitPrice || 0),
+    unitPrice: optionalTextValue(pricing.unitPrice),
     maxDailyPrice: pricing.maxDailyPrice ? textValue(pricing.maxDailyPrice) : "",
     minCharge: pricing.minCharge ? textValue(pricing.minCharge) : "",
     flatDurationMinutes: textValue(pricing.flatDurationMinutes || 1440),
-    flatPrice: pricing.flatPrice ? textValue(pricing.flatPrice) : "",
+    flatPrice: optionalTextValue(pricing.flatPrice),
     flatRepeat: pricing.flatRepeat !== false,
     ladderRows: normalizeLadderRows(pricing.ladder),
     notes: textValue(pricing.notes),
@@ -195,8 +210,9 @@ function formFromLot(lot) {
 Page({
   data: {
     availabilityOptions,
-    availabilityIndex: 1,
-    availabilityLabel: availabilityOptions[1].label,
+    parkingTypeOptions,
+    availabilityIndex: 3,
+    availabilityLabel: availabilityOptions[3].label,
     chargeTypeOptions,
     chargeTypeIndex: 0,
     chargeTypeLabel: chargeTypeOptions[0].label,
@@ -265,8 +281,8 @@ Page({
       pageTitle: "分享停车场",
       introText: "拍一张收费牌，大部分信息会自动填好。你的分享会帮附近车主少花冤枉钱。",
       saveButtonText: "发布",
-      availabilityIndex: 1,
-      availabilityLabel: availabilityOptions[1].label,
+      availabilityIndex: 3,
+      availabilityLabel: availabilityOptions[3].label,
       chargeTypeIndex: 0,
       chargeTypeLabel: chargeTypeOptions[0].label,
       chargeTypeHint: chargeTypeOptions[0].hint,
@@ -354,6 +370,10 @@ Page({
 
   updatePricePreview() {
     if (!this.data.form) return;
+    if (!this.isPriceFilled(this.data.form)) {
+      this.setData({ pricePreview: [] });
+      return;
+    }
     let pricing;
     try {
       pricing = this.buildApiPayload().pricing;
@@ -365,6 +385,21 @@ Page({
       feeText: formatMoney(calculateParkingFee(item.minutes, pricing))
     }));
     this.setData({ pricePreview });
+  },
+
+  isPriceFilled(form) {
+    if (form.chargeType === "flat") return !isBlank(form.flatPrice);
+    if (form.chargeType === "ladder") {
+      const rows = form.ladderRows || [];
+      return rows.length > 0 && rows.every((row) => !isBlank(row.unitPrice));
+    }
+    return !isBlank(form.unitPrice);
+  },
+
+  selectParkingType(event) {
+    const value = event.currentTarget.dataset.value;
+    if (!value) return;
+    this.setData({ "form.parkingType": value });
   },
 
   toggleMore() {
@@ -779,11 +814,13 @@ Page({
   validate(form) {
     if (!form.name.trim()) return "请填写停车场名称";
     if (!form.address.trim()) return "请填写地址";
+    if (!form.parkingType) return "请选择停车场类型";
     if (!Number.isFinite(Number(form.latitude)) || !Number.isFinite(Number(form.longitude))) {
       return "请填写有效坐标";
     }
     if (form.chargeType === "flat") {
       if (numberFromForm(form.flatDurationMinutes, 0) <= 0) return "按次/包段时长必须大于 0";
+      if (isBlank(form.flatPrice)) return "请填写每次价格（免费填 0）";
       if (numberFromForm(form.flatPrice, -1) < 0) return "按次/包段价格不能为负数";
     } else if (form.chargeType === "ladder") {
       const rows = form.ladderRows || [];
@@ -791,6 +828,7 @@ Page({
       for (let index = 0; index < rows.length; index += 1) {
         const row = rows[index];
         if (numberFromForm(row.billingUnitMinutes, 0) <= 0) return `第 ${index + 1} 条阶梯计费单位必须大于 0`;
+        if (isBlank(row.unitPrice)) return `请填写第 ${index + 1} 段的价格（免费填 0）`;
         if (numberFromForm(row.unitPrice, -1) < 0) return `第 ${index + 1} 条阶梯价格不能为负数`;
         if (String(row.untilMinutes || "").trim() && numberFromForm(row.untilMinutes, 0) <= 0) {
           return `第 ${index + 1} 条截止分钟必须大于 0`;
@@ -798,6 +836,7 @@ Page({
       }
     } else {
       if (numberFromForm(form.billingUnitMinutes, 0) <= 0) return "计费单位必须大于 0";
+      if (isBlank(form.unitPrice)) return "请填写价格（免费填 0）";
       if (numberFromForm(form.unitPrice, -1) < 0) return "价格不能为负数";
     }
     return "";
@@ -875,6 +914,7 @@ Page({
       longitude: numberFromForm(form.longitude, 0),
       entrance_tip: form.entrance.trim() || "",
       availability,
+      parking_type: form.parkingType || "unknown",
       walk_extra_minutes: numberFromForm(form.walkingPenaltyMinutes, 0),
       pricing: basePricing,
       evidence_photos: evidencePhotos

@@ -159,6 +159,12 @@ function parseJsonField(value) {
   return typeof value === "string" ? JSON.parse(value) : value;
 }
 
+const PARKING_TYPES = ["offstreet", "street", "unknown"];
+
+function normalizeParkingType(value) {
+  return PARKING_TYPES.includes(value) ? value : "unknown";
+}
+
 function computeCredibility(upvotes, downvotes) {
   const raw = 60 + (upvotes * 3) - (downvotes * 5);
   return Math.max(0, Math.min(100, raw));
@@ -227,6 +233,7 @@ function normalizeLotRow(row) {
     confidence,
     rawConfidence: confidence,
     availability: APP_AVAILABILITY_MAP[row.availability] || "unknown",
+    parkingType: normalizeParkingType(row.parking_type),
     distanceHintMeters: Number.isFinite(Number(row.distance)) ? Math.round(Number(row.distance)) : undefined,
     location: {
       latitude: row.latitude,
@@ -251,6 +258,7 @@ function normalizeLotRow(row) {
       avatarText: ownerNickname ? ownerNickname.slice(0, 1) : "用",
       avatarColor: row.source === "user" ? "#166a5b" : "#5d6f7d"
     },
+    openReports: Number(row.open_reports) || 0,
     voteStats: {
       up: upvotes,
       down: downvotes,
@@ -349,6 +357,20 @@ async function updateUserProfile(openid, { nickname, avatarUrl }) {
 // Parking Lots
 // ---------------------------------------------------------------------------
 
+// 停车场上保存的是上报时的昵称/头像快照；用户改资料后同步更新。
+async function syncOwnerProfile(openid, { nickname, avatarUrl }) {
+  const supabase = getSupabase();
+  const updates = {};
+  if (nickname !== undefined) updates.owner_nickname = nickname || "";
+  if (avatarUrl !== undefined) updates.owner_avatar = avatarUrl || "";
+  if (!Object.keys(updates).length) return;
+  const { error } = await supabase
+    .from("parking_lots")
+    .update(updates)
+    .eq("owner_openid", openid);
+  if (error) throw new Error(`syncOwnerProfile failed: ${error.message}`);
+}
+
 async function getAllParkingLots({ latitude, longitude, radiusMeters } = {}) {
   const supabase = getSupabase();
 
@@ -410,6 +432,7 @@ async function createParkingLot(lotData) {
     longitude: lotData.longitude,
     entrance_tip: lotData.entrance_tip || "",
     availability: AVAILABILITY_MAP[lotData.availability] || lotData.availability || "unknown",
+    parking_type: normalizeParkingType(lotData.parking_type),
     walk_extra_minutes: lotData.walk_extra_minutes || 0,
     pricing,
     evidence_photos: evidencePhotos,
@@ -453,6 +476,10 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
     "availability", "walk_extra_minutes"
   ];
 
+  if (lotData.parking_type !== undefined) {
+    updates.parking_type = normalizeParkingType(lotData.parking_type);
+  }
+
   for (const key of allowedFields) {
     if (key === "availability" && lotData[key] !== undefined) {
       updates[key] = AVAILABILITY_MAP[lotData[key]] || lotData[key];
@@ -491,6 +518,11 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
     updates.credibility = computeCredibility(0, 0);
   }
 
+  // 上报人编辑过，就当作已处理了车主反馈。（迁移未执行、没有该列时跳过）
+  if (Object.prototype.hasOwnProperty.call(existing, "open_reports")) {
+    updates.open_reports = 0;
+  }
+
   const { data, error } = await supabase
     .from("parking_lots")
     .update(updates)
@@ -499,7 +531,148 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
     .single();
 
   if (error) throw new Error(`updateParkingLot failed: ${error.message}`);
+
+  await resolveOpenReports(id);
   return normalizeLotRow(data);
+}
+
+// ---------------------------------------------------------------------------
+// Problem reports (车主反馈) and owner delete
+// ---------------------------------------------------------------------------
+
+const REPORT_TYPES = ["price_wrong", "closed", "location_wrong", "other"];
+const MAX_REPORT_NOTE_LENGTH = 200;
+
+function isMissingReportsTable(error) {
+  const message = String((error && error.message) || "");
+  return message.includes("lot_reports") && (message.includes("Could not find") || message.includes("does not exist"));
+}
+
+async function countOpenReports(lotId) {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("lot_reports")
+    .select("id")
+    .eq("lot_id", lotId)
+    .is("resolved_at", null);
+  if (error) throw new Error(`countOpenReports failed: ${error.message}`);
+  return (data || []).length;
+}
+
+async function resolveOpenReports(lotId) {
+  const supabase = getSupabase();
+  const { error } = await supabase
+    .from("lot_reports")
+    .update({ resolved_at: new Date().toISOString() })
+    .eq("lot_id", lotId)
+    .is("resolved_at", null);
+  if (error && !isMissingReportsTable(error)) {
+    throw new Error(`resolveOpenReports failed: ${error.message}`);
+  }
+}
+
+// 返回 null 表示停车场不存在。
+async function reportParkingLot(userOpenid, lotId, type, note) {
+  if (!REPORT_TYPES.includes(type)) {
+    throw new Error("invalid report type");
+  }
+  const supabase = getSupabase();
+  const { data: lot, error: lotError } = await supabase
+    .from("parking_lots")
+    .select("id, owner_openid")
+    .eq("id", lotId)
+    .maybeSingle();
+  if (lotError) throw new Error(`reportParkingLot select lot failed: ${lotError.message}`);
+  if (!lot) return null;
+  if (getLotOwnerOpenid(lot) === userOpenid) {
+    throw new Error("not authorized: owners should edit their own parking lot instead of reporting it");
+  }
+
+  await findOrCreateUser(userOpenid);
+
+  // 每个用户对同一停车场只保留一条未处理的反馈（新的覆盖旧的）。
+  const { error: deleteError } = await supabase
+    .from("lot_reports")
+    .delete()
+    .eq("lot_id", lotId)
+    .eq("user_openid", userOpenid)
+    .is("resolved_at", null);
+  if (deleteError) throw new Error(`reportParkingLot delete failed: ${deleteError.message}`);
+
+  const { error: insertError } = await supabase
+    .from("lot_reports")
+    .insert({
+      lot_id: lotId,
+      user_openid: userOpenid,
+      type,
+      note: String(note || "").trim().slice(0, MAX_REPORT_NOTE_LENGTH)
+    });
+  if (insertError) throw new Error(`reportParkingLot insert failed: ${insertError.message}`);
+
+  const openReports = await countOpenReports(lotId);
+  const { error: updateError } = await supabase
+    .from("parking_lots")
+    .update({ open_reports: openReports })
+    .eq("id", lotId);
+  if (updateError) throw new Error(`reportParkingLot update lot failed: ${updateError.message}`);
+
+  return { openReports };
+}
+
+// 详情页展示的未处理反馈摘要。表还没建（迁移没跑）时返回空摘要，不影响详情页。
+async function getOpenReportSummary(lotId) {
+  const empty = { total: 0, byType: {}, latest: [] };
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("lot_reports")
+    .select("type, note, created_at")
+    .eq("lot_id", lotId)
+    .is("resolved_at", null);
+  if (error) {
+    if (isMissingReportsTable(error)) return empty;
+    throw new Error(`getOpenReportSummary failed: ${error.message}`);
+  }
+  const rows = (data || []).slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const byType = {};
+  rows.forEach((row) => {
+    byType[row.type] = (byType[row.type] || 0) + 1;
+  });
+  return {
+    total: rows.length,
+    byType,
+    latest: rows.filter((row) => row.note).slice(0, 3).map((row) => ({
+      type: row.type,
+      note: row.note,
+      createdAt: row.created_at
+    }))
+  };
+}
+
+// 返回 null 表示停车场不存在；不是上报人会抛出 not authorized。
+async function deleteParkingLot(id, ownerOpenid) {
+  const supabase = getSupabase();
+  const { data: existing, error: selectError } = await supabase
+    .from("parking_lots")
+    .select("id, owner_openid")
+    .eq("id", id)
+    .maybeSingle();
+  if (selectError) throw new Error(`deleteParkingLot select failed: ${selectError.message}`);
+  if (!existing) return null;
+  if (getLotOwnerOpenid(existing) !== ownerOpenid) {
+    throw new Error("not authorized: only the owner can delete this parking lot");
+  }
+
+  const { error: votesError } = await supabase.from("votes").delete().eq("lot_id", id);
+  if (votesError) throw new Error(`deleteParkingLot votes failed: ${votesError.message}`);
+
+  const { error: reportsError } = await supabase.from("lot_reports").delete().eq("lot_id", id);
+  if (reportsError && !isMissingReportsTable(reportsError)) {
+    throw new Error(`deleteParkingLot reports failed: ${reportsError.message}`);
+  }
+
+  const { error: deleteError } = await supabase.from("parking_lots").delete().eq("id", id);
+  if (deleteError) throw new Error(`deleteParkingLot failed: ${deleteError.message}`);
+  return true;
 }
 
 async function getParkingLotById(id) {
@@ -686,6 +859,12 @@ async function deleteVehicle(userOpenid, vehicleId) {
 // ---------------------------------------------------------------------------
 
 module.exports = {
+  REPORT_TYPES,
+  reportParkingLot,
+  getOpenReportSummary,
+  deleteParkingLot,
+  normalizeParkingType,
+  syncOwnerProfile,
   initDB,
   findOrCreateUser,
   updateUserProfile,

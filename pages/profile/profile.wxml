@@ -3,21 +3,35 @@
     <view class="profile-glow profile-glow-one"></view>
     <view class="profile-glow profile-glow-two"></view>
     <view class="profile-identity">
-      <view class="profile-avatar">
+      <button wx:if="{{isLoggedIn}}" class="profile-avatar avatar-picker" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar" aria-label="更换头像">
         <image wx:if="{{user.avatarUrl}}" class="profile-avatar-image" src="{{user.avatarUrl}}" mode="aspectFill" />
         <text wx:else>{{user.avatarText}}</text>
+        <view class="avatar-edit-badge">✎</view>
+      </button>
+      <view wx:else class="profile-avatar">
+        <text>{{user.avatarText}}</text>
       </view>
       <view class="profile-copy">
         <text class="profile-kicker">{{isLoggedIn ? '省心停车用户' : '欢迎使用省心停车'}}</text>
-        <text class="profile-name">{{user.nickname}}</text>
-        <text class="profile-caption">{{isLoggedIn ? '爱车与停车偏好已云端同步' : '登录后同步爱车，并管理你分享的信息'}}</text>
+        <input
+          wx:if="{{isLoggedIn}}"
+          class="profile-name profile-name-input"
+          type="nickname"
+          value="{{user.nickname}}"
+          placeholder="点此设置昵称"
+          maxlength="20"
+          bindblur="onNicknameBlur"
+          bindconfirm="onNicknameBlur"
+        />
+        <text wx:else class="profile-name">{{user.nickname}}</text>
+        <text class="profile-caption">{{isLoggedIn ? '你分享的停车场会显示这个头像和昵称' : '登录后同步车辆，并管理你分享的停车场'}}</text>
       </view>
     </view>
 
-    <button wx:if="{{!isLoggedIn}}" class="profile-login-button" loading="{{loading}}" bindtap="login">微信用户快捷登录</button>
+    <button wx:if="{{!isLoggedIn}}" class="profile-login-button" loading="{{loading}}" bindtap="login">微信一键登录</button>
     <view wx:else class="profile-status-row">
       <view class="profile-status-pill"><text class="status-dot"></text>已登录</view>
-      <view class="profile-update" bindtap="refreshProfile">更新头像昵称 ›</view>
+      <text class="profile-update">点头像或昵称即可修改</text>
     </view>
   </view>
 

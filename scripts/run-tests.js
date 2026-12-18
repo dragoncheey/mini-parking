@@ -946,12 +946,18 @@ function createFakeSupabase(tables) {
     }
     select() { return this; }
     eq(key, value) { this.filters.push([key, value]); return this; }
+    is(key, value) { this.filters.push([key, value, "is"]); return this; }
     delete() { this.op = "delete"; return this; }
     insert(row) { this.op = "insert"; this.payload = row; return this; }
     update(patch) { this.op = "update"; this.payload = patch; return this; }
-    matches(row) { return this.filters.every(([key, value]) => row[key] === value); }
+    matches(row) {
+      return this.filters.every(([key, value, mode]) => (mode === "is" ? (row[key] == null) === (value == null) : row[key] === value));
+    }
     exec() {
       const rows = tables[this.table];
+      if (!rows) {
+        return { data: null, error: { message: `Could not find the table 'public.${this.table}' in the schema cache` } };
+      }
       log.push({ op: this.op, table: this.table, payload: this.payload, filters: this.filters.slice() });
       if (this.op === "delete") {
         tables[this.table] = rows.filter((row) => !this.matches(row));
@@ -967,8 +973,8 @@ function createFakeSupabase(tables) {
       }
       return { data: matched.map((row) => ({ ...row })), error: null };
     }
-    maybeSingle() { const result = this.exec(); return Promise.resolve({ data: result.data[0] || null, error: null }); }
-    single() { const result = this.exec(); return Promise.resolve({ data: (result.data || [])[0] || null, error: null }); }
+    maybeSingle() { const result = this.exec(); return Promise.resolve({ data: (result.data || [])[0] || null, error: result.error }); }
+    single() { const result = this.exec(); return Promise.resolve({ data: (result.data || [])[0] || null, error: result.error }); }
     then(resolve, reject) { return Promise.resolve(this.exec()).then(resolve, reject); }
   }
   return { client: { from: (table) => new Query(table) }, log, tables };
@@ -1031,6 +1037,124 @@ async function testLotUpdateAndVoteCredibility() {
     assert.strictEqual(await db.voteParkingLot("voter", "missing", "up"), null);
   } finally {
     db.resetSupabaseForTests();
+  }
+}
+
+async function testReportsDeleteAndProfileSync() {
+  const fake = createFakeSupabase({
+    users: [{ openid: "owner", nickname: "老张" }, { openid: "driver" }, { openid: "driver2" }],
+    parking_lots: [
+      { id: "lot-1", name: "A", latitude: 31, longitude: 121, owner_openid: "owner", owner_nickname: "微信用户", pricing: { unitPrice: 5 }, open_reports: 0, updated_at: "2026-01-01" },
+      { id: "lot-2", name: "B", latitude: 31, longitude: 121, owner_openid: "driver", pricing: {}, open_reports: 0, updated_at: "2026-01-01" }
+    ],
+    votes: [{ user_openid: "driver", lot_id: "lot-1", type: "up" }],
+    lot_reports: []
+  });
+  db.resetSupabaseForTests(fake.client);
+  try {
+    // 反馈：同一用户重复反馈只保留最新一条；上报人不能反馈自己的停车场
+    await db.reportParkingLot("driver", "lot-1", "price_wrong", "现在每小时 8 元");
+    await db.reportParkingLot("driver", "lot-1", "closed", "");
+    const result = await db.reportParkingLot("driver2", "lot-1", "price_wrong", "涨价了");
+    assert.deepStrictEqual(result, { openReports: 2 });
+    assert.strictEqual(fake.tables.parking_lots[0].open_reports, 2);
+    await assert.rejects(() => db.reportParkingLot("owner", "lot-1", "other", ""), /not authorized/);
+    await assert.rejects(() => db.reportParkingLot("driver", "lot-1", "spam", ""), /invalid report type/);
+    assert.strictEqual(await db.reportParkingLot("driver", "missing", "other", ""), null);
+
+    const summary = await db.getOpenReportSummary("lot-1");
+    assert.strictEqual(summary.total, 2);
+    assert.deepStrictEqual(summary.byType, { closed: 1, price_wrong: 1 });
+    assert.deepStrictEqual(summary.latest.map((item) => item.note), ["涨价了"]);
+
+    // 上报人编辑后，反馈标记为已处理
+    await db.updateParkingLot("lot-1", "owner", { entrance_tip: "东门进", parking_type: "street" });
+    assert.strictEqual(fake.tables.parking_lots[0].open_reports, 0);
+    assert.strictEqual(fake.tables.parking_lots[0].parking_type, "street");
+    assert.strictEqual((await db.getOpenReportSummary("lot-1")).total, 0);
+    assert.ok(fake.tables.lot_reports.every((report) => report.resolved_at));
+
+    // 改资料后同步到自己上报的停车场
+    await db.syncOwnerProfile("owner", { nickname: "张师傅", avatarUrl: "https://example.com/a.jpg" });
+    assert.strictEqual(fake.tables.parking_lots[0].owner_nickname, "张师傅");
+    assert.strictEqual(fake.tables.parking_lots[0].owner_avatar, "https://example.com/a.jpg");
+    assert.strictEqual(fake.tables.parking_lots[1].owner_nickname, undefined);
+
+    // 只有上报人能删除；删除连带清掉评价和反馈
+    await assert.rejects(() => db.deleteParkingLot("lot-1", "driver"), /not authorized/);
+    assert.strictEqual(await db.deleteParkingLot("missing", "owner"), null);
+    assert.strictEqual(await db.deleteParkingLot("lot-1", "owner"), true);
+    assert.deepStrictEqual(fake.tables.parking_lots.map((lot) => lot.id), ["lot-2"]);
+    assert.strictEqual(fake.tables.votes.length, 0);
+    assert.strictEqual(fake.tables.lot_reports.length, 0);
+
+    assert.strictEqual(db.normalizeParkingType("street"), "street");
+    assert.strictEqual(db.normalizeParkingType("garage"), "unknown");
+  } finally {
+    db.resetSupabaseForTests();
+  }
+
+  // 反馈表还没建（迁移未执行）时，详情页的反馈摘要退化为空
+  db.resetSupabaseForTests({
+    from: () => ({
+      select() { return this; },
+      eq() { return this; },
+      is() { return Promise.resolve({ data: null, error: { message: "Could not find the table 'public.lot_reports' in the schema cache" } }); }
+    })
+  });
+  try {
+    assert.deepStrictEqual(await db.getOpenReportSummary("lot-1"), { total: 0, byType: {}, latest: [] });
+  } finally {
+    db.resetSupabaseForTests();
+  }
+}
+
+function testReportedLotsAreTaggedAndRankedLower() {
+  const now = new Date().toISOString();
+  const base = { pricing: { unitPrice: 5, billingUnitMinutes: 60 }, confidence: 60, updatedAt: now };
+  const recommendations = recommendParkingLots({
+    lots: [
+      { ...base, id: "reported", name: "reported", location: { latitude: 31, longitude: 121 }, openReports: 2 },
+      { ...base, id: "clean", name: "clean", location: { latitude: 31.0005, longitude: 121 }, openReports: 0 }
+    ],
+    durationMinutes: 60,
+    destination: { latitude: 31, longitude: 121 }
+  });
+  assert.deepStrictEqual(recommendations.map((item) => item.id), ["clean", "reported"]);
+  assert.ok(recommendations[1].tags.includes("有车主反馈"));
+  assert.ok(!recommendations[0].tags.includes("有车主反馈"));
+}
+
+async function testExpiredTokenClearsLoginState() {
+  const store = installWxStorageMock();
+  const toasts = [];
+  global.wx.showToast = (options) => toasts.push(options.title);
+  store.auth_token = "expired-token";
+  store.parkingLoginState = { loggedAt: 1 };
+  store.parkingCurrentUser = { id: "u1", nickname: "张" };
+  global.wx.request = (options) => {
+    options.success({ statusCode: 401, data: { error: "unauthorized", code: "UNAUTHORIZED" } });
+  };
+
+  try {
+    await assert.rejects(
+      () => api.request("GET", "/api/vehicles"),
+      (error) => error.sessionExpired === true
+    );
+    assert.strictEqual(store.auth_token, undefined);
+    assert.strictEqual(store.parkingLoginState, undefined);
+    assert.strictEqual(store.parkingCurrentUser, undefined);
+    assert.strictEqual(toasts.length, 1);
+
+    // 没带 token 的 401（本来就未登录）不算过期，也不弹提示
+    await assert.rejects(
+      () => api.request("GET", "/api/vehicles"),
+      (error) => error.sessionExpired === false
+    );
+    assert.strictEqual(toasts.length, 1);
+  } finally {
+    delete global.wx.request;
+    delete global.wx.showToast;
   }
 }
 
@@ -1112,6 +1236,9 @@ async function run() {
   testUnknownPricingIsNotFree();
   testMockLoginOnlyOutsideProduction();
   await testLotUpdateAndVoteCredibility();
+  await testReportsDeleteAndProfileSync();
+  testReportedLotsAreTaggedAndRankedLower();
+  await testExpiredTokenClearsLoginState();
   console.log("all tests passed");
 }
 

@@ -8,11 +8,11 @@
           <text
             wx:for="{{detail.tags}}"
             wx:key="*this"
-            class="detail-tag {{item === '建议复核' || item === '价格待补充' ? 'is-warn' : ''}}"
+            class="detail-tag {{item === '建议复核' || item === '价格待补充' || item === '有车主反馈' ? 'is-warn' : ''}}"
           >{{item}}</text>
         </view>
       </view>
-      <view wx:if="{{lot.canEdit}}" class="edit-button" bindtap="goEdit">编辑</view>
+      <view wx:if="{{lot.canEdit}}" class="edit-button" bindtap="openOwnerMenu">管理</view>
     </view>
 
     <view class="detail-primary-panel">
@@ -83,13 +83,19 @@
           <text class="owner-label">{{sourceText}} · 基础可信度 {{lot.rawConfidence}}</text>
         </view>
       </view>
-      <text wx:if="{{lot.confidenceResetAt}}" class="body-hint">最近维护后已重置信任，需要用户重新确认。</text>
       <view wx:if="{{canVote}}" class="vote-row">
         <view class="vote-button is-up {{upVoteClass}}" data-vote="up" bindtap="vote">👍 信息准确</view>
         <view class="vote-button is-down {{downVoteClass}}" data-vote="down" bindtap="vote">⚠️ 需要复核</view>
       </view>
       <text wx:elif="{{lot.canEdit}}" class="body-hint">这是你分享的停车场，其他用户会评价它的准确性。</text>
       <text wx:else class="body-hint">登录后可以评价这条信息，帮助大家排序更准。</text>
+
+      <view wx:if="{{reportSummary.total}}" class="report-box">
+        <text class="report-title">{{reportSummary.total}} 位车主反馈信息有误：{{reportSummaryText}}</text>
+        <text wx:for="{{reportSummary.latest}}" wx:key="createdAt" class="report-note">“{{item.note}}”</text>
+        <text wx:if="{{lot.canEdit}}" class="report-hint">核实后点右上角「管理 → 编辑信息」更新，保存后这些反馈会标记为已处理。</text>
+      </view>
+      <view wx:if="{{!lot.canEdit}}" class="report-link" bindtap="reportProblem">信息不对？反馈给其他车主 ›</view>
     </view>
 
     <view class="bottom-actions">

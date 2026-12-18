@@ -209,7 +209,8 @@ async function asyncGetParkingLotDetail(id) {
   const decorated = decorateLot(result.lot);
   return {
     lot: decorated,
-    userVote: result.userVote || null
+    userVote: result.userVote || null,
+    reports: result.reports || { total: 0, byType: {}, latest: [] }
   };
 }
 
@@ -219,6 +220,16 @@ async function asyncSaveUserParkingLot(apiPayload) {
 
 async function asyncUpdateUserParkingLot(lotId, apiPayload) {
   return api.updateParkingLot(lotId, apiPayload);
+}
+
+async function asyncReportParkingLot(lotId, type, note) {
+  return api.reportParkingLot(lotId, type, note);
+}
+
+async function asyncDeleteParkingLot(lotId) {
+  const success = await api.deleteParkingLot(lotId);
+  if (!success) throw new Error("删除停车场失败");
+  return success;
 }
 
 async function asyncVoteParkingLot(lotId, voteValue) {
@@ -277,6 +288,8 @@ module.exports = {
   asyncSaveUserParkingLot,
   asyncUpdateUserParkingLot,
   asyncVoteParkingLot,
+  asyncReportParkingLot,
+  asyncDeleteParkingLot,
   asyncGetUserVehicles,
   asyncGetCurrentVehicle,
   asyncAddVehicle,
