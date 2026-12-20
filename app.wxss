@@ -18,10 +18,22 @@ slider {
 }
 
 button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0;
   padding: 0;
-  line-height: 1;
+  line-height: 1.2;
   border-radius: 6px;
+}
+
+/* 微信基础库默认给非 mini 按钮设了 width: 184px 和左右 margin: auto，
+   选择器权重(0,1,1)高于页面里的 .class，导致 width: 100% 失效、按钮缩在中间。
+   这里用同等权重覆盖；需要固定宽度的按钮请用 button.xxx 写法。 */
+button:not([size=mini]) {
+  width: auto;
+  margin-left: 0;
+  margin-right: 0;
 }
 
 button::after {

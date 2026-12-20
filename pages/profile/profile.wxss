@@ -352,7 +352,8 @@
 }
 
 /* 头像昵称编辑 */
-.avatar-picker {
+button.avatar-picker {
+  width: 104rpx;
   position: relative;
   padding: 0;
   margin: 0;

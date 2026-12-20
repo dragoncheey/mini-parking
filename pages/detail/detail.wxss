@@ -306,7 +306,8 @@
   background: transparent;
 }
 
-.bar-share {
+button.bar-share {
+  width: 120rpx;
   padding: 0;
   margin: 0;
 }
