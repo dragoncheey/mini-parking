@@ -165,6 +165,7 @@
       </view>
 
       <view wx:elif="{{isLadderChargeType}}" class="ladder-list">
+        <text class="step-hint">「停到第几分钟」从入场算起。「前6小时5元」这种一口价，填：停到第 360 分钟、每 360 分钟、收 5 元；不是每 60 分钟收 5 元。</text>
         <view wx:for="{{form.ladderRows}}" wx:key="id" class="ladder-row">
           <view class="ladder-row-head">
             <text class="ladder-row-title">第 {{index + 1}} 段</text>

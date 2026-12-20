@@ -55,32 +55,36 @@ function calculateFlatFee(durationMinutes, pricing) {
   return Math.max(repeats * flatPrice, normalizeNumber(pricing.minCharge, 0));
 }
 
+// 阶梯计费。每段的「停到第几分钟」(untilMinutes) 从入场开始算，和录入页、收费牌上
+// 「前6小时5元，之后每小时2元」的说法一致；免费时长从计费时间里扣掉，不会把后面的段整体往后推。
+// 「前6小时共5元」这种一口价段：billingUnitMinutes 等于这一段的长度（360）。
 function calculateLadderFee(durationMinutes, pricing) {
-  const freeMinutes = normalizeNumber(pricing.freeMinutes, 0);
-  let remainingMinutes = Math.max(0, durationMinutes - freeMinutes);
-  let fee = 0;
-  let elapsedAfterFree = 0;
-
-  if (remainingMinutes <= 0) {
+  const freeMinutes = Math.max(0, normalizeNumber(pricing.freeMinutes, 0));
+  if (durationMinutes - freeMinutes <= 0) {
     return 0;
   }
 
   const ladder = Array.isArray(pricing.ladder) ? pricing.ladder : [];
-  for (let index = 0; index < ladder.length && remainingMinutes > 0; index += 1) {
-    const step = ladder[index];
-    const stepEnd = step.untilMinutes == null ? Infinity : normalizeNumber(step.untilMinutes, Infinity);
-    const stepCapacity = Math.max(0, stepEnd - elapsedAfterFree);
-    const minutesInStep = Math.min(remainingMinutes, stepCapacity);
-    const billingUnitMinutes = Math.max(1, normalizeNumber(step.billingUnitMinutes, 60));
-    const unitPrice = Math.max(0, normalizeNumber(step.unitPrice, 0));
+  let fee = 0;
+  let stepStart = 0;
 
-    if (minutesInStep > 0) {
-      fee += Math.ceil(minutesInStep / billingUnitMinutes) * unitPrice;
-      remainingMinutes -= minutesInStep;
-      elapsedAfterFree += minutesInStep;
+  for (let index = 0; index < ladder.length && stepStart < durationMinutes; index += 1) {
+    const step = ladder[index] || {};
+    const stepEnd = step.untilMinutes == null ? Infinity : normalizeNumber(step.untilMinutes, Infinity);
+    if (stepEnd <= stepStart) {
+      continue;
     }
+    const minutesInStep = Math.max(0, Math.min(stepEnd, durationMinutes) - Math.max(stepStart, freeMinutes));
+    if (minutesInStep > 0) {
+      const billingUnitMinutes = Math.max(1, normalizeNumber(step.billingUnitMinutes, 60));
+      const unitPrice = Math.max(0, normalizeNumber(step.unitPrice, 0));
+      fee += Math.ceil(minutesInStep / billingUnitMinutes) * unitPrice;
+    }
+    stepStart = stepEnd;
   }
 
+  // 最后一段也写了截止分钟、但停得更久：超出部分按最后一段的单价继续算。
+  const remainingMinutes = durationMinutes - Math.max(stepStart, freeMinutes);
   if (remainingMinutes > 0) {
     const fallbackStep = ladder[ladder.length - 1] || {};
     const billingUnitMinutes = Math.max(1, normalizeNumber(fallbackStep.billingUnitMinutes, 60));
@@ -197,13 +201,46 @@ function describePricing(pricing) {
   return describePricingRule(rule);
 }
 
-function describePricingRule(rule) {
-  if (rule.notes) {
-    return rule.notes;
-  }
+function describeUnit(minutes) {
+  return Number(minutes) === 60 ? "小时" : formatDuration(minutes);
+}
 
+// 把阶梯规则按实际计费方式写出来，例如「首1小时免费；前6小时共5元；6小时到1天每小时2元」。
+function describeLadderRule(rule) {
+  const freeMinutes = Math.max(0, normalizeNumber(rule.freeMinutes, 0));
+  const parts = freeMinutes > 0 ? [`首${formatDuration(freeMinutes)}免费`] : [];
+  let stepStart = 0;
+
+  rule.ladder.forEach((rawStep) => {
+    const step = rawStep || {};
+    const stepEnd = step.untilMinutes == null ? Infinity : normalizeNumber(step.untilMinutes, Infinity);
+    if (stepEnd <= stepStart) {
+      return;
+    }
+    const unit = Math.max(1, normalizeNumber(step.billingUnitMinutes, 60));
+    const price = Math.max(0, normalizeNumber(step.unitPrice, 0));
+    let range;
+    if (stepEnd === Infinity) {
+      range = stepStart > 0 ? `${formatDuration(stepStart)}后` : "";
+    } else {
+      range = stepStart > 0 ? `${formatDuration(stepStart)}到${formatDuration(stepEnd)}` : `前${formatDuration(stepEnd)}`;
+    }
+    const priceText = stepEnd !== Infinity && unit >= stepEnd - stepStart
+      ? `共${price}元`
+      : `每${describeUnit(unit)}${price}元`;
+    parts.push(`${range}${priceText}`);
+    stepStart = stepEnd;
+  });
+
+  return parts.join("；");
+}
+
+// 「收费规则」展示的是实际参与计费的规则，不是收费牌原文（notes）。
+// 原文和计费规则对不上时（比如把「前6小时5元」录成了每小时5元），看一眼就能发现；
+// 原文在详情页另行展示。
+function describePricingRule(rule) {
   if (!isPricingKnown(rule)) {
-    return "收费规则待补充，欢迎去过的车主补充收费牌信息。";
+    return rule.notes || "收费规则待补充，欢迎去过的车主补充收费牌信息。";
   }
 
   if (rule.chargeType === "flat") {
@@ -216,14 +253,14 @@ function describePricingRule(rule) {
   }
 
   if (Array.isArray(rule.ladder) && rule.ladder.length > 0) {
-    return "阶梯计费规则";
+    return describeLadderRule(rule);
   }
 
   const freeMinutes = normalizeNumber(rule.freeMinutes, 0);
   const unitMinutes = normalizeNumber(rule.billingUnitMinutes, 60);
   const unitPrice = normalizeNumber(rule.unitPrice, 0);
-  const freeText = freeMinutes > 0 ? `${formatDuration(freeMinutes)}免费，` : "";
-  return `${freeText}之后每${formatDuration(unitMinutes)}${unitPrice}元`;
+  const freeText = freeMinutes > 0 ? `${formatDuration(freeMinutes)}免费，之后` : "";
+  return `${freeText}每${describeUnit(unitMinutes)}${unitPrice}元`;
 }
 
 function describePricingForVehicle(pricing, vehicleType) {

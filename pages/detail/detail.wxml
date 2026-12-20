@@ -42,6 +42,7 @@
       <text class="section-title">收费规则</text>
       <text class="body-text">{{detail.pricingText}}</text>
       <text wx:if="{{lot.pricing.maxDailyPrice}}" class="body-hint">单日封顶 {{lot.pricing.maxDailyPrice}} 元</text>
+      <text wx:if="{{lot.pricing.notes && lot.pricing.notes !== detail.pricingText}}" class="body-hint">收费牌原文：{{lot.pricing.notes}}</text>
     </view>
 
     <view class="section">

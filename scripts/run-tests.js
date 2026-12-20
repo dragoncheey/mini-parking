@@ -1615,6 +1615,40 @@ async function testParkingLotListAttachesRouteDistances() {
   assert.match(detailWxml, /class="entrance-badge"/);
 }
 
+function testLadderSegmentPricing() {
+  const { describePricing } = require("../utils/pricing");
+  // 收费牌：前6小时5元，后每小时2元，24小时连续停放最高30元，所有车辆免费停放60分钟。
+  const signRule = {
+    chargeType: "ladder",
+    freeMinutes: 60,
+    maxDailyPrice: 30,
+    minCharge: 5,
+    notes: "前6小时5元，后每小时2元，24小时连续停放最高30元。所有车辆免费停放60分钟。",
+    ladder: [
+      { untilMinutes: 360, billingUnitMinutes: 360, unitPrice: 5 },
+      { untilMinutes: 1440, billingUnitMinutes: 60, unitPrice: 2 }
+    ]
+  };
+  assert.strictEqual(calculateParkingFee(60, signRule), 0, "60 分钟内免费");
+  assert.strictEqual(calculateParkingFee(240, signRule), 5, "4 小时在前 6 小时一口价内");
+  assert.strictEqual(calculateParkingFee(360, signRule), 5);
+  assert.strictEqual(calculateParkingFee(420, signRule), 7, "「前6小时」从入场算起，第 7 小时按 2 元/小时");
+  assert.strictEqual(calculateParkingFee(600, signRule), 13);
+  assert.strictEqual(calculateParkingFee(1440, signRule), 30, "24 小时封顶 30 元");
+  assert.strictEqual(describePricing(signRule), "首1小时免费；前6小时共5元；6小时到1天每小时2元");
+
+  // 线上那条错误数据（把「前6小时5元」识别成了每小时5元）：描述会暴露出和收费牌原文不一致
+  const misread = { ...signRule, ladder: [{ ...signRule.ladder[0], billingUnitMinutes: 60 }, signRule.ladder[1]] };
+  assert.strictEqual(calculateParkingFee(240, misread), 15);
+  assert.strictEqual(describePricing(misread), "首1小时免费；前6小时每小时5元；6小时到1天每小时2元");
+
+  const modelClient = readProjectFile("server/modelClient.js");
+  assert.match(modelClient, /「前N小时X元」表示这一段一共 X 元/);
+  assert.match(modelClient, /untilMinutes:360,billingUnitMinutes:360,unitPrice:5/);
+  assert.match(readProjectFile("pages/detail/detail.wxml"), /收费牌原文：\{\{lot\.pricing\.notes\}\}/);
+  assert.match(readProjectFile("pages/add/add.wxml"), /停到第 360 分钟、每 360 分钟、收 5 元/);
+}
+
 async function testSenseNovaClient() {
   const calls = [];
   const originalFetch = global.fetch;
@@ -1701,6 +1735,7 @@ async function run() {
   testRouteBasedRecommendation();
   await testEntrancesMustBeNearLot();
   await testParkingLotListAttachesRouteDistances();
+  testLadderSegmentPricing();
   console.log("all tests passed");
 }
 
