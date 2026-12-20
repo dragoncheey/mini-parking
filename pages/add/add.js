@@ -12,15 +12,14 @@ const CURRENT_USER_KEY = "parkingCurrentUser";
 const EVIDENCE_IMAGE_QUALITY = 70;
 const { calculateParkingFee, formatMoney } = require("../../utils/pricing");
 const { formatDistance, requestCurrentLocation } = require("../../utils/location");
-const { calculateDistanceMeters } = require("../../utils/geo");
 const {
   ENTRANCE_KINDS,
   ENTRANCE_KIND_LABELS,
   MAX_ENTRANCES,
-  MAX_ENTRANCE_DISTANCE_METERS,
   findFarEntrances,
   normalizeEntrances
 } = require("../../utils/entrances");
+const { areaSquareMeters, formatAreaSize, normalizeArea, validateArea } = require("../../utils/area");
 
 function editableEntrances(value) {
   return normalizeEntrances(value).map((entrance) => ({ ...entrance }));
@@ -54,38 +53,11 @@ function formCenter(form) {
   return Number.isFinite(center.latitude) && Number.isFinite(center.longitude) ? center : null;
 }
 
-// 选的点离停车场中心太远时提示并放弃，返回 false。
-function confirmEntranceNearCenter(form, picked) {
-  const distance = calculateDistanceMeters(formCenter(form), picked);
-  if (distance == null || distance <= MAX_ENTRANCE_DISTANCE_METERS) return true;
-  wx.showModal({
-    title: "离停车场太远",
-    content: `这个点离停车场位置约 ${formatDistance(distance)}，出入口需要在 ${MAX_ENTRANCE_DISTANCE_METERS / 1000} 公里以内。请重新选择，或先确认停车场位置是否正确。`,
-    showCancel: false,
-    confirmText: "知道了"
-  });
-  return false;
+function buildAreaSummaryText(area) {
+  const points = normalizeArea(area);
+  return points.length ? `已圈 ${points.length} 个点，${formatAreaSize(areaSquareMeters(points))}` : "";
 }
 
-function chooseLocationNear(center) {
-  const options = {};
-  if (center && center.latitude && center.longitude) {
-    options.latitude = Number(center.latitude);
-    options.longitude = Number(center.longitude);
-  }
-  return new Promise((resolve) => {
-    wx.chooseLocation({
-      ...options,
-      success: resolve,
-      fail: (error) => {
-        if (!(error && error.errMsg && error.errMsg.indexOf("cancel") >= 0)) {
-          wx.showToast({ title: "打开地图失败", icon: "none" });
-        }
-        resolve(null);
-      }
-    });
-  });
-}
 const PREVIEW_DURATIONS = [
   { minutes: 60, label: "1小时" },
   { minutes: 120, label: "2小时" },
@@ -232,6 +204,7 @@ function buildEmptyForm() {
     name: "", address: "", entrance: "",
     latitude: "", longitude: "",
     entrances: [],
+    area: [],
     chargeType: "hourly",
     parkingType: "",
     freeMinutes: "", billingUnitMinutes: "60", unitPrice: "", maxDailyPrice: "", minCharge: "", notes: "",
@@ -257,6 +230,7 @@ function formFromLot(lot) {
     address: textValue(lot.address),
     entrance: textValue(access.entrance),
     entrances: editableEntrances(lot.entrances),
+    area: normalizeArea(lot.area),
     latitude: textValue(location.latitude),
     longitude: textValue(location.longitude),
     parkingType: lot.parkingType && lot.parkingType !== "unknown" ? lot.parkingType : "",
@@ -289,6 +263,7 @@ Page({
     availabilityOptions,
     parkingTypeOptions,
     entranceKindLabels: ENTRANCE_KIND_LABELS,
+    areaSummaryText: "",
     maxEntrances: MAX_ENTRANCES,
     availabilityIndex: 3,
     availabilityLabel: availabilityOptions[3].label,
@@ -418,6 +393,7 @@ Page({
     this.setData({
       isEditing: true,
       editId,
+      areaSummaryText: buildAreaSummaryText(form.area),
       pageTitle: "编辑停车场",
       introText: "你正在编辑自己分享的停车场。如果改了收费规则，旧的点赞/踩会清空，可信度回到初始值，等待其他车主重新确认。",
       saveButtonText: "保存修改",
@@ -890,33 +866,34 @@ Page({
     }
   },
 
-  async addEntrance() {
-    const entrances = this.data.form.entrances || [];
-    if (entrances.length >= MAX_ENTRANCES) return;
-    const picked = await chooseLocationNear(this.data.form);
-    if (!picked || !confirmEntranceNearCenter(this.data.form, picked)) return;
-    const kind = await pickEntranceKind();
-    if (!kind) return;
-    this.setData({
-      "form.entrances": entrances.concat({
-        kind,
-        name: "",
-        latitude: picked.latitude,
-        longitude: picked.longitude,
-        note: ""
-      })
-    });
-  },
-
-  async relocateEntrance(event) {
-    const index = Number(event.currentTarget.dataset.index);
-    const entrance = (this.data.form.entrances || [])[index];
-    if (!entrance) return;
-    const picked = await chooseLocationNear(entrance);
-    if (!picked || !confirmEntranceNearCenter(this.data.form, picked)) return;
-    this.setData({
-      [`form.entrances[${index}].latitude`]: picked.latitude,
-      [`form.entrances[${index}].longitude`]: picked.longitude
+  // 在地图上圈停车场范围、标出入口（pages/area/area）。名称、备注回到这里填。
+  openAreaEditor() {
+    const form = this.data.form;
+    const center = formCenter(form);
+    if (!center) {
+      wx.showToast({ title: "请先选好停车场位置", icon: "none" });
+      return;
+    }
+    wx.navigateTo({
+      url: "/pages/area/area",
+      events: {
+        done: (result) => {
+          const area = normalizeArea(result && result.area);
+          this.setData({
+            "form.area": area,
+            "form.entrances": editableEntrances(result && result.entrances),
+            areaSummaryText: buildAreaSummaryText(area)
+          });
+        }
+      },
+      success: (res) => {
+        res.eventChannel.emit("init", {
+          center,
+          name: form.name,
+          area: form.area || [],
+          entrances: form.entrances || []
+        });
+      }
     });
   },
 
@@ -951,6 +928,10 @@ Page({
     const farEntrance = findFarEntrances(center, form.entrances)[0];
     if (farEntrance) {
       return `${farEntrance.label}离停车场 ${formatDistance(farEntrance.distanceMeters)}，请检查位置`;
+    }
+    const areaError = validateArea(center, form.area);
+    if (areaError) {
+      return areaError;
     }
     if (form.chargeType === "flat") {
       if (numberFromForm(form.flatDurationMinutes, 0) <= 0) return "按次/包段时长必须大于 0";
@@ -1050,6 +1031,7 @@ Page({
       longitude: numberFromForm(form.longitude, 0),
       entrance_tip: form.entrance.trim() || "",
       entrances: normalizeEntrances(form.entrances),
+      area: normalizeArea(form.area),
       availability,
       parking_type: form.parkingType || "unknown",
       walk_extra_minutes: numberFromForm(form.walkingPenaltyMinutes, 0),

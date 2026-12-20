@@ -3,6 +3,7 @@ const {
   findFarEntrances,
   normalizeEntrances
 } = require("../utils/entrances");
+const { normalizeArea, validateArea } = require("../utils/area");
 const { createClient } = require("@supabase/supabase-js");
 const crypto = require("crypto");
 const path = require("path");
@@ -245,6 +246,7 @@ function normalizeLotRow(row) {
       longitude: row.longitude
     },
     entrances: normalizeEntrances(row.entrances),
+    area: normalizeArea(row.area),
     access: {
       entrance: row.entrance_tip || "入口待补充",
       walkingPenaltyMinutes: row.walk_extra_minutes || 0,
@@ -428,6 +430,15 @@ function assertEntrancesNearCenter(center, entrances) {
   throw error;
 }
 
+// 范围（多边形）：至少 3 个点、边不交叉、顶点在停车场位置 1 公里内。
+function assertAreaValid(center, area) {
+  const message = validateArea(center, area);
+  if (!message) return;
+  const error = new Error(`invalid parking area: ${message}`);
+  error.code = "AREA_INVALID";
+  throw error;
+}
+
 async function createParkingLot(lotData) {
   const supabase = getSupabase();
 
@@ -465,6 +476,13 @@ async function createParkingLot(lotData) {
   if (entrances.length) {
     assertEntrancesNearCenter({ latitude: row.latitude, longitude: row.longitude }, entrances);
     row.entrances = entrances;
+  }
+
+  // 同上：没圈范围时不写 area 列。
+  const area = normalizeArea(lotData.area);
+  if (area.length) {
+    assertAreaValid({ latitude: row.latitude, longitude: row.longitude }, area);
+    row.area = area;
   }
 
   const { data, error } = await supabase
@@ -518,15 +536,22 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
     updates.entrances = normalizeEntrances(lotData.entrances);
   }
 
-  // 改了中心点或出入口，都要检查出入口还在停车场附近。
-  if (updates.entrances !== undefined || updates.latitude !== undefined || updates.longitude !== undefined) {
-    assertEntrancesNearCenter(
-      {
-        latitude: updates.latitude !== undefined ? updates.latitude : existing.latitude,
-        longitude: updates.longitude !== undefined ? updates.longitude : existing.longitude
-      },
-      updates.entrances !== undefined ? updates.entrances : existing.entrances
-    );
+  // 范围整组替换。老库没有 area 列时跳过。
+  if (lotData.area !== undefined && Object.prototype.hasOwnProperty.call(existing, "area")) {
+    updates.area = normalizeArea(lotData.area);
+  }
+
+  // 改了中心点、出入口或范围，都要检查它们还在停车场附近。
+  const centerChanged = updates.latitude !== undefined || updates.longitude !== undefined;
+  const nextCenter = {
+    latitude: updates.latitude !== undefined ? updates.latitude : existing.latitude,
+    longitude: updates.longitude !== undefined ? updates.longitude : existing.longitude
+  };
+  if (updates.entrances !== undefined || centerChanged) {
+    assertEntrancesNearCenter(nextCenter, updates.entrances !== undefined ? updates.entrances : existing.entrances);
+  }
+  if (updates.area !== undefined || centerChanged) {
+    assertAreaValid(nextCenter, updates.area !== undefined ? updates.area : normalizeArea(existing.area));
   }
 
   let pricingChanged = false;

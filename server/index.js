@@ -463,7 +463,7 @@ async function handleGetParkingLot(req, res, params, openid) {
 async function handleCreateParkingLot(req, res, openid) {
   const body = await readJsonBody(req);
   const { name, address, latitude, longitude, entrance_tip, availability,
-    walk_extra_minutes, pricing, evidence_photos, parking_type, entrances } = body;
+    walk_extra_minutes, pricing, evidence_photos, parking_type, entrances, area } = body;
 
   if (!name || latitude == null || longitude == null) {
     return sendError(res, 400, "name, latitude, longitude are required", "MISSING_FIELDS");
@@ -485,6 +485,7 @@ async function handleCreateParkingLot(req, res, openid) {
     pricing: pricing || {},
     evidence_photos: evidence_photos || [],
     entrances: entrances || [],
+    area: area || [],
     owner_openid: openid,
     owner_nickname: user.nickname || "",
     owner_avatar: user.avatar_url || "",
@@ -928,8 +929,8 @@ function createAppServer() {
     if (err.message.includes("not authorized")) {
       return sendError(res, 403, err.message, "FORBIDDEN", requestId);
     }
-    if (err.code === "ENTRANCE_TOO_FAR") {
-      return sendError(res, 400, err.message, "ENTRANCE_TOO_FAR", requestId);
+    if (err.code === "ENTRANCE_TOO_FAR" || err.code === "AREA_INVALID") {
+      return sendError(res, 400, err.message, err.code, requestId);
     }
     if (err.message.includes("PLATE_DUPLICATED")) {
       return sendError(res, 409, "PLATE_DUPLICATED", "PLATE_DUPLICATED", requestId);

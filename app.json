@@ -4,7 +4,8 @@
     "pages/profile/profile",
     "pages/vehicles/vehicles",
     "pages/detail/detail",
-    "pages/add/add"
+    "pages/add/add",
+    "pages/area/area"
   ],
   "window": {
     "navigationBarTitleText": "省心停车",

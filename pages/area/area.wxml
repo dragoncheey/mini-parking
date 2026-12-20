@@ -1,0 +1,45 @@
+<view class="area-page">
+  <view class="area-toolbar">
+    <view class="mode-tabs">
+      <view class="mode-tab {{mode === 'area' ? 'is-active' : ''}}" data-mode="area" bindtap="switchMode">
+        圈范围<text wx:if="{{pointCount}}" class="mode-count">{{pointCount}}</text>
+      </view>
+      <view class="mode-tab {{mode === 'entrance' ? 'is-active' : ''}}" data-mode="entrance" bindtap="switchMode">
+        标出入口<text wx:if="{{entranceCount}}" class="mode-count">{{entranceCount}}</text>
+      </view>
+    </view>
+    <text class="area-hint {{moving ? 'is-moving' : ''}}">{{hintText}}</text>
+  </view>
+
+  <view class="area-map-wrap">
+    <map
+      id="areaMap"
+      class="area-map"
+      latitude="{{latitude}}"
+      longitude="{{longitude}}"
+      scale="{{scale}}"
+      include-points="{{includePoints}}"
+      markers="{{markers}}"
+      polygons="{{polygons}}"
+      polyline="{{polyline}}"
+      enable-satellite="{{satellite}}"
+      show-location="{{true}}"
+      bindtap="onMapTap"
+      bindpoitap="onPoiTap"
+      bindmarkertap="onMarkerTap"
+      bindcallouttap="onMarkerTap"
+    ></map>
+    <view class="map-chip" bindtap="toggleSatellite" hover-class="is-pressed">{{satellite ? '标准地图' : '卫星图'}}</view>
+  </view>
+
+  <view class="area-actions">
+    <block wx:if="{{moving}}">
+      <view class="action-button" bindtap="cancelMove" hover-class="is-pressed">取消移动</view>
+    </block>
+    <block wx:else>
+      <view class="action-button" bindtap="undo" hover-class="is-pressed">撤销</view>
+      <view wx:if="{{mode === 'area'}}" class="action-button" bindtap="clearArea" hover-class="is-pressed">清空范围</view>
+    </block>
+    <view class="action-primary" bindtap="finish" hover-class="is-pressed">完成</view>
+  </view>
+</view>

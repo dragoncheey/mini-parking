@@ -11,7 +11,8 @@ const {
 } = require("../../utils/storage");
 const { formatDuration } = require("../../utils/pricing");
 const { openEntranceLocation, openParkingLocation, requestCurrentLocation } = require("../../utils/location");
-const { buildEntranceMarkers } = require("../../utils/entrances");
+const { buildEntranceMarkers, normalizeEntrances } = require("../../utils/entrances");
+const { buildAreaPolygon, buildFocusPoints } = require("../../utils/area");
 
 const app = getApp();
 const DESTINATION_KEY = "parkingDestination";
@@ -156,6 +157,14 @@ function priceBubbleText(lot) {
 }
 
 const MAX_MAP_LOTS = 12;
+// 聚焦单个停车场时，范围和出入口四周留出的边距（px）。
+const FOCUS_PADDING = [56, 48, 56, 48];
+const OVERVIEW_PADDING = [40, 40, 40, 40];
+
+function buildSelectedPolygons(lot) {
+  const polygon = lot ? buildAreaPolygon(lot.area) : null;
+  return polygon ? [polygon] : [];
+}
 const DESTINATION_MARKER_ID = 1;
 const ENTRANCE_MARKER_START_ID = 1000;
 
@@ -186,6 +195,7 @@ Page({
     mapScale: 14,
     mapMarkers: [],
     mapPoints: [],
+    mapPolygons: [],
     recommendations: [],
     visibleRecommendations: [],
     visibleRecommendationLimit: RECOMMENDATION_PAGE_SIZE,
@@ -214,6 +224,10 @@ Page({
       .finally(() => {
         this._bootstrapping = false;
       });
+  },
+
+  onReady() {
+    this.mapContext = wx.createMapContext("homeMap", this);
   },
 
   onShow() {
@@ -296,6 +310,7 @@ Page({
       selectedLotId: "",
       mapMarkers: [],
       mapPoints: [],
+      mapPolygons: [],
       ...extra
     });
   },
@@ -367,6 +382,7 @@ Page({
   },
 
   applyRecommendations(recommendations, destination) {
+    const hadSelection = Boolean(this.data.selectedLotId);
     const cheapest = recommendations.reduce(
       (min, item) => (item.priceKnown && (min === null || item.fee < min.fee) ? item : min),
       null
@@ -381,12 +397,17 @@ Page({
       cheapestFeeText: cheapest ? cheapest.feeText : "",
       selectedLotId: "",
       scrollIntoId: "",
+      mapPolygons: [],
       emptyTitle: "附近还没有停车场数据",
       emptyText: filtered
         ? `目的地 ${this.data.searchRadiusText}内没有「${this.data.parkingScopeText}」，换个类型看看。`
         : `目的地 ${this.data.searchRadiusText}内暂无收录。去过附近的话，欢迎分享一个停车场。`,
       ...this.buildMapState(destination, recommendations, "")
     });
+    // 之前聚焦在某个停车场上：选中被清掉后，视野也回到全部停车场。
+    if (hadSelection) {
+      this.focusMapOn(this.data.mapPoints, OVERVIEW_PADDING);
+    }
   },
 
   rebuildRecommendationsFromLoadedLots() {
@@ -479,20 +500,59 @@ Page({
     };
   },
 
-  selectLot(lotId) {
+  // 选中一个停车场：地图居中到它的范围和出入口，画出范围，标出出入口。
+  // options.scroll === false：从列表点进来的，不用再滚动列表。
+  selectLot(lotId, options) {
     const destination = app.globalData.destination;
     if (!destination || !lotId) return;
     const index = this.data.recommendations.findIndex((lot) => lot.id === lotId);
     if (index < 0) return;
+    const lot = this.data.recommendations[index];
     const extra = index >= this.data.visibleRecommendations.length
       ? buildVisibleRecommendationState(this.data.recommendations, index + 1)
       : {};
     this.setData({
       ...extra,
       selectedLotId: lotId,
-      scrollIntoId: `lot-${lotId}`,
-      mapMarkers: this.buildMarkers(destination, this.data.recommendations, lotId)
+      scrollIntoId: options && options.scroll === false ? "" : `lot-${lotId}`,
+      mapMarkers: this.buildMarkers(destination, this.data.recommendations, lotId),
+      mapPolygons: buildSelectedPolygons(lot)
     });
+    this.focusMapOn(buildFocusPoints(lot, normalizeEntrances(lot.entrances)), FOCUS_PADDING);
+  },
+
+  // 回到全部停车场的视野。
+  showAllLots() {
+    const destination = app.globalData.destination;
+    if (!destination) return;
+    this.setData({
+      selectedLotId: "",
+      scrollIntoId: "",
+      mapMarkers: this.buildMarkers(destination, this.data.recommendations, ""),
+      mapPolygons: []
+    });
+    this.focusMapOn(this.data.mapPoints, OVERVIEW_PADDING);
+  },
+
+  // include-points 数据没变时地图不会重新适配视野，所以用 MapContext 主动调整。
+  focusMapOn(points, padding) {
+    if (!Array.isArray(points) || !points.length) return;
+    if (this.mapContext && typeof this.mapContext.includePoints === "function") {
+      this.mapContext.includePoints({ points, padding });
+      return;
+    }
+    this.setData({ mapPoints: points });
+  },
+
+  // 点列表里的停车场：先在地图上看范围和出入口；再点一次（或点「详情」）进详情页。
+  onLotCardTap(event) {
+    const lotId = event.currentTarget.dataset.id;
+    if (!lotId) return;
+    if (lotId === this.data.selectedLotId) {
+      this.navigateToDetail(lotId);
+      return;
+    }
+    this.selectLot(lotId, { scroll: false });
   },
 
   onMarkerTap(event) {

@@ -30,6 +30,7 @@ const {
   normalizeEntrances
 } = require("../../utils/entrances");
 const { formatDrivingText, formatWalkingLegText, summarizeLotRoutes } = require("../../utils/routes");
+const { areaSquareMeters, buildAreaPolygon, buildFocusPoints, formatAreaSize, normalizeArea } = require("../../utils/area");
 
 function getRouteContext() {
   return {
@@ -68,7 +69,12 @@ function buildEntranceMapState(lot, destination) {
     delete marker.entranceIndex;
     markers.push(marker);
   });
+  const area = normalizeArea(lot.area);
+  const areaPolygon = buildAreaPolygon(area);
   return {
+    hasArea: area.length > 0,
+    areaText: area.length ? `已圈范围 ${formatAreaSize(areaSquareMeters(area))}` : "",
+    entrancePolygons: areaPolygon ? [areaPolygon] : [],
     entranceList: entrances.map((entrance, index) => {
       const walkLeg = routeSummary.walkingLegs.find((leg) => leg.entranceIndex === index);
       const driveLeg = routeSummary.drivingLegs.find((leg) => leg.entranceIndex === index);
@@ -86,7 +92,7 @@ function buildEntranceMapState(lot, destination) {
       };
     }),
     entranceMarkers: markers,
-    entrancePoints: markers.map((marker) => ({ latitude: marker.latitude, longitude: marker.longitude }))
+    entrancePoints: buildFocusPoints(lot, entrances)
   };
 }
 
@@ -112,6 +118,9 @@ Page({
     voteDown: 0,
     reportSummary: { total: 0, byType: {}, latest: [] },
     reportSummaryText: "",
+    hasArea: false,
+    areaText: "",
+    entrancePolygons: [],
     entranceList: [],
     entranceMarkers: [],
     entrancePoints: [],

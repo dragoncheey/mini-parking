@@ -1,5 +1,6 @@
 const { normalizeEntrances } = require("./entrances");
 const { normalizeRoutes } = require("./routes");
+const { normalizeArea } = require("./area");
 const api = require("./api");
 
 const CURRENT_USER_KEY = "parkingCurrentUser";
@@ -127,6 +128,7 @@ function normalizeParkingLot(lot) {
     },
     entrances: normalizeEntrances(source.entrances),
     routes: normalizeRoutes(source.routes),
+    area: normalizeArea(source.area),
     access: {
       entrance: access.entrance || source.entrance_tip || "入口待补充",
       walkingPenaltyMinutes: access.walkingPenaltyMinutes || source.walk_extra_minutes || 0,

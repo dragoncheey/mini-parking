@@ -554,12 +554,12 @@
   background: #9b4e34;
 }
 
-.entrance-row-actions {
-  display: flex;
-  align-items: center;
-}
-
-.entrance-row-actions .text-link {
-  margin-right: 28rpx;
-  font-size: 24rpx;
+.area-summary {
+  margin-top: 14rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 14rpx;
+  background: #e3f3ee;
+  color: #1a7f64;
+  font-size: 25rpx;
+  font-weight: 600;
 }

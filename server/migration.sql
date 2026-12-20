@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS parking_lots (
   parking_type TEXT NOT NULL DEFAULT 'unknown' CHECK (parking_type IN ('unknown','offstreet','street')),
   open_reports INTEGER NOT NULL DEFAULT 0,
   entrances JSONB NOT NULL DEFAULT '[]'::jsonb CONSTRAINT parking_lots_entrances_is_array CHECK (jsonb_typeof(entrances) = 'array'),  -- 出入口 [{kind, name, latitude, longitude, note}]
+  area JSONB NOT NULL DEFAULT '[]'::jsonb CONSTRAINT parking_lots_area_is_array CHECK (jsonb_typeof(area) = 'array'),  -- 范围顶点 [{latitude, longitude}]，空数组 = 没圈范围
   upvotes INTEGER DEFAULT 0,
   downvotes INTEGER DEFAULT 0,
   credibility DOUBLE PRECISION DEFAULT 60,

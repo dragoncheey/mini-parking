@@ -7,7 +7,8 @@
 - 按预计停车时长计算费用，支持免费时长、计费单位、单日封顶、阶梯计费和按次/24 小时包段收费。
 - 用户可通过 `wx.login` 建立登录态，后续可接后端换取 openid/session。
 - 通过微信地图选点或当前位置设置目的地，并只推荐目的地 3 公里内的停车场。
-- 首页使用微信内嵌 `map` 组件展示目的地和候选停车场 marker。
+- 首页使用微信内嵌 `map` 组件展示目的地和候选停车场 marker。点列表里的停车场（或地图上的 marker），地图居中到该停车场，画出范围、标出出入口；再点一次或点「详情」进详情页，「全部停车场」回到总览。
+- 录入时可在地图上圈出整个停车场的范围（比如整个小区），并标出入口/出口（`pages/area/area`）。
 - 综合推荐不只按价格排序，会叠加步行距离、数据新鲜度和可信度。
 - 距离按路线算，不按地图直线：步行距离是目的地到停车场出入口的步行路线，驾车距离是当前位置到能进车的入口的驾车路线（见下方「路线距离」）。
 - 支持手动录入/用户分享停车场数据，数据通过线上 API 持久化到 Supabase。
@@ -68,7 +69,7 @@ npm run dev:api
 
 数据库表结构在 `server/migration.sql`，执行后可用 `node server/seed.js` 导入示例停车场。
 
-已有数据库升级时，按日期顺序执行 `server/migrations/` 下的增量脚本（可重复执行），**先执行迁移再部署后端**。
+已有数据库升级时，按文件名顺序执行 `server/migrations/` 下的增量脚本（可重复执行），**先执行迁移再部署后端**。同一天的按文件名排序，例如先 `2026-12-20-entrances.sql`，再 `2026-12-20-parking-area.sql`。
 
 没有配置模型环境变量时，服务会使用 mock 识别，方便先测试端到端流程。要启用模型识别，在 `.env` 中设置：
 
@@ -129,6 +130,7 @@ Tencent CloudBase is no longer part of the production runtime.
 - `availability`：`high`、`medium`、`low`、`unknown`。历史字段，新分享不再填写，也不参与推荐。
 - `parking_type`：`offstreet`（停车场/车库）、`street`（路边停车位）、`unknown`（老数据，按名称推测）。
 - `entrances`：出入口列表 `[{kind, name, latitude, longitude, note}]`，`kind` 为 `entrance`/`exit`/`both`。停车场自身坐标是中心点；搜索时中心点或任一出入口在半径内即命中，导航可选具体出入口（出口不作为导航目标）。出入口必须在中心点 1 公里内，录入页和服务端都会拦截。共用逻辑在 `utils/entrances.js`。
+- `area`：停车场范围，多边形顶点 `[{latitude, longitude}]`，至少 3 个、最多 30 个点，首尾不重复，边不能交叉，顶点须在停车场位置 1 公里内；空数组表示没圈范围。录入页通过 `pages/area/area` 在地图上点选（可切卫星图），共用逻辑在 `utils/area.js`。
 - `routes`（接口返回，不入库）：`{ provider, walking: [{ entranceIndex, meters, seconds }], driving: [...] }`，`entranceIndex` 为出入口下标，`-1` 表示中心点。计算逻辑在 `utils/routes.js`、`server/routeDistance.js`。
 - `evidence.photos`：拍照/上传的收费牌或入口证据。
 - `evidence.recognitionStatus`：识别/复核状态。

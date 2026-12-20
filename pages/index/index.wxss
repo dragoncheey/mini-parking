@@ -203,6 +203,22 @@ page {
   height: 100%;
 }
 
+.map-overview {
+  position: absolute;
+  left: 24rpx;
+  top: 24rpx;
+  display: flex;
+  align-items: center;
+  height: 60rpx;
+  padding: 0 24rpx;
+  border-radius: 999rpx;
+  background: #ffffff;
+  box-shadow: 0 8rpx 24rpx rgba(23, 32, 30, 0.16);
+  color: #17201e;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
 .map-share {
   position: absolute;
   left: 24rpx;
@@ -510,9 +526,28 @@ page {
   color: #9aa5a1;
 }
 
+.lot-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  margin-left: 16rpx;
+}
+
+.detail-button {
+  height: 60rpx;
+  padding: 0 26rpx;
+  display: flex;
+  align-items: center;
+  border-radius: 999rpx;
+  background: #eef2f0;
+  color: #17201e;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
 .nav-button {
   flex-shrink: 0;
-  margin-left: 16rpx;
+  margin-left: 12rpx;
   height: 60rpx;
   padding: 0 30rpx;
   display: flex;

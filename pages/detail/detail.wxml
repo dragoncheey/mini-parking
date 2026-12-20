@@ -48,15 +48,16 @@
     <view class="section">
       <view class="section-heading-row">
         <text class="section-title">怎么进</text>
-        <text wx:if="{{entranceList.length}}" class="section-side">{{entranceList.length}} 个出入口</text>
+        <text wx:if="{{entranceList.length || hasArea}}" class="section-side">{{areaText}}{{areaText && entranceList.length ? ' · ' : ''}}{{entranceList.length ? entranceList.length + ' 个出入口' : ''}}</text>
       </view>
       <map
-        wx:if="{{entranceList.length}}"
+        wx:if="{{entranceList.length || hasArea}}"
         class="entrance-map"
         latitude="{{lot.location.latitude}}"
         longitude="{{lot.location.longitude}}"
         scale="17"
         markers="{{entranceMarkers}}"
+        polygons="{{entrancePolygons}}"
         include-points="{{entrancePoints}}"
         bindmarkertap="onEntranceMarkerTap"
         bindcallouttap="onEntranceMarkerTap"

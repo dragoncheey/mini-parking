@@ -1546,7 +1546,8 @@ async function testEntrancesMustBeNearLot() {
 
   const addJs = readProjectFile("pages/add/add.js");
   assert.match(addJs, /findFarEntrances\(center, form\.entrances\)/);
-  assert.match(addJs, /confirmEntranceNearCenter\(this\.data\.form, picked\)/);
+  // 出入口改在范围编辑页里标，点的时候就检查离停车场位置的距离
+  assert.match(readProjectFile("pages/area/area.js"), /if \(!this\.isNearCenter\(point\)\) return;/);
 }
 
 async function testParkingLotListAttachesRouteDistances() {
@@ -1716,6 +1717,392 @@ function testNewEnergyOverrideOnlySavesApplicableFields() {
   assert.match(addWxml, /wx:if="\{\{!isFlatChargeType && !isLadderChargeType\}\}">\s*<text class="field-label">收（元）/);
 }
 
+function loadPageConfig(relativePath, globals) {
+  const pagePath = require.resolve(relativePath);
+  const originalPage = global.Page;
+  const originalGetApp = global.getApp;
+  let pageConfig = null;
+  global.Page = (config) => { pageConfig = config; };
+  global.getApp = (globals && globals.getApp) || originalGetApp || (() => ({ globalData: {} }));
+  try {
+    delete require.cache[pagePath];
+    require(pagePath);
+  } finally {
+    if (originalPage) global.Page = originalPage; else delete global.Page;
+    if (originalGetApp) global.getApp = originalGetApp; else delete global.getApp;
+    delete require.cache[pagePath];
+  }
+  return pageConfig;
+}
+
+function setDataPath(target, path, value) {
+  const keys = path.replace(/\[(\d+)\]/g, ".$1").split(".");
+  let node = target;
+  for (let index = 0; index < keys.length - 1; index += 1) {
+    const key = keys[index];
+    node[key] = Array.isArray(node[key]) ? node[key].slice() : { ...(node[key] || {}) };
+    node = node[key];
+  }
+  node[keys[keys.length - 1]] = value;
+}
+
+// 模拟小程序页面实例：data 深拷贝、setData 支持 "form.area" 这类路径和回调。
+function createPageInstance(config, extra) {
+  const page = { data: JSON.parse(JSON.stringify(config.data || {})), ...(extra || {}) };
+  page.setData = function setData(updates, callback) {
+    Object.keys(updates).forEach((key) => setDataPath(this.data, key, updates[key]));
+    if (typeof callback === "function") callback();
+  };
+  Object.keys(config).forEach((key) => {
+    if (typeof config[key] === "function") page[key] = config[key];
+  });
+  return page;
+}
+
+// 约 100 m × 110 m 的小区范围（中心 31.2, 121.4）
+const SQUARE_AREA = [
+  { latitude: 31.2005, longitude: 121.3995 },
+  { latitude: 31.2005, longitude: 121.4005 },
+  { latitude: 31.1995, longitude: 121.4005 },
+  { latitude: 31.1995, longitude: 121.3995 }
+];
+const BOWTIE_AREA = [SQUARE_AREA[0], SQUARE_AREA[2], SQUARE_AREA[1], SQUARE_AREA[3]];
+
+function testParkingAreaGeometry() {
+  const areaUtils = require("../utils/area");
+  const center = { latitude: 31.2, longitude: 121.4 };
+
+  // 规范化：JSON 字符串、相邻重复点、首尾闭合点、无效点；不足 3 个点算没圈
+  assert.strictEqual(areaUtils.normalizeArea(JSON.stringify([...SQUARE_AREA, SQUARE_AREA[0]])).length, 4);
+  assert.strictEqual(areaUtils.normalizeArea([SQUARE_AREA[0], SQUARE_AREA[0], SQUARE_AREA[1], { latitude: "x" }, SQUARE_AREA[2]]).length, 3);
+  assert.deepStrictEqual(areaUtils.normalizeArea([SQUARE_AREA[0], SQUARE_AREA[1]]), []);
+  assert.deepStrictEqual(areaUtils.normalizeArea("not json"), []);
+  const many = Array.from({ length: 40 }, (_, index) => ({
+    latitude: 31.2 + Math.sin(index / 40 * 2 * Math.PI) * 0.001,
+    longitude: 121.4 + Math.cos(index / 40 * 2 * Math.PI) * 0.001
+  }));
+  assert.strictEqual(areaUtils.normalizeArea(many).length, areaUtils.MAX_AREA_POINTS);
+
+  // 面积：111 m × 95 m ≈ 1.06 万平方米
+  const size = areaUtils.areaSquareMeters(SQUARE_AREA);
+  assert.ok(size > 10000 && size < 11000, `area size ${size}`);
+  assert.strictEqual(areaUtils.formatAreaSize(size), "约 1.1 万平方米");
+  assert.strictEqual(areaUtils.formatAreaSize(2345), "约 2350 平方米");
+
+  // 边交叉（点的顺序乱了）
+  assert.strictEqual(areaUtils.isSelfIntersecting(SQUARE_AREA), false);
+  assert.strictEqual(areaUtils.isSelfIntersecting(BOWTIE_AREA), true);
+
+  assert.strictEqual(areaUtils.validateArea(center, []), "");
+  assert.strictEqual(areaUtils.validateArea(center, SQUARE_AREA), "");
+  assert.match(areaUtils.validateArea(center, SQUARE_AREA.slice(0, 2)), /至少需要 3 个点/);
+  assert.match(areaUtils.validateArea(center, BOWTIE_AREA), /交叉/);
+  assert.match(areaUtils.validateArea({ latitude: 31.23, longitude: 121.4 }, SQUARE_AREA), /超过 1 公里/);
+
+  assert.deepStrictEqual(areaUtils.buildAreaPolygon(SQUARE_AREA).points, SQUARE_AREA);
+  assert.strictEqual(areaUtils.buildAreaPolygon([]), null);
+
+  // 聚焦：中心点 + 范围 + 出入口；只有一个点时补出最小视野
+  const lot = { location: center, area: SQUARE_AREA };
+  const focus = areaUtils.buildFocusPoints(lot, [{ latitude: 31.2008, longitude: 121.4 }]);
+  assert.strictEqual(focus.length, 1 + 4 + 1);
+  const single = areaUtils.buildFocusPoints({ location: center }, []);
+  assert.strictEqual(single.length, 3);
+  assert.ok(single[1].latitude > center.latitude && single[2].latitude < center.latitude);
+}
+
+async function testParkingAreaStorage() {
+  const fake = createFakeSupabase({
+    users: [{ openid: "owner" }],
+    parking_lots: [
+      { id: "lot-1", name: "A", latitude: 31.2, longitude: 121.4, owner_openid: "owner", pricing: {}, entrances: [], area: [], open_reports: 0 },
+      { id: "old", name: "老库", latitude: 31.2, longitude: 121.4, owner_openid: "owner", pricing: {} }
+    ],
+    votes: [],
+    lot_reports: []
+  });
+  db.resetSupabaseForTests(fake.client);
+  try {
+    const base = { name: "B", latitude: 31.2, longitude: 121.4, owner_openid: "owner", pricing: {} };
+    const created = await db.createParkingLot({ ...base, id: "new", area: [...SQUARE_AREA, SQUARE_AREA[0]] });
+    assert.strictEqual(created.area.length, 4, "首尾闭合点去掉");
+    assert.strictEqual(fake.tables.parking_lots.find((row) => row.id === "new").area.length, 4);
+
+    await db.createParkingLot({ ...base, id: "two-points", area: SQUARE_AREA.slice(0, 2) });
+    assert.ok(!("area" in fake.tables.parking_lots.find((row) => row.id === "two-points")), "不成形的范围不写入");
+
+    await assert.rejects(db.createParkingLot({ ...base, id: "bowtie", area: BOWTIE_AREA }), (error) => error.code === "AREA_INVALID");
+    await assert.rejects(
+      db.createParkingLot({ ...base, id: "far", latitude: 31.23, area: SQUARE_AREA }),
+      (error) => error.code === "AREA_INVALID"
+    );
+
+    const updated = await db.updateParkingLot("lot-1", "owner", { area: SQUARE_AREA });
+    assert.strictEqual(updated.area.length, 4);
+    // 只挪停车场位置：已有范围离太远也要拦下
+    await assert.rejects(db.updateParkingLot("lot-1", "owner", { latitude: 31.23 }), (error) => error.code === "AREA_INVALID");
+    await db.updateParkingLot("lot-1", "owner", { area: [] });
+    assert.deepStrictEqual(fake.tables.parking_lots[0].area, []);
+
+    // 迁移前的老库没有 area 列：跳过
+    await db.updateParkingLot("old", "owner", { name: "老库新名", area: SQUARE_AREA });
+    assert.ok(!("area" in fake.tables.parking_lots[1]));
+  } finally {
+    db.resetSupabaseForTests();
+  }
+
+  installWxStorageMock();
+  const { decorateLot } = require("../utils/storage");
+  assert.strictEqual(decorateLot({ id: "x", latitude: 31.2, longitude: 121.4, area: SQUARE_AREA }).area.length, 4);
+}
+
+async function testAreaEditorPage() {
+  installWxStorageMock();
+  const config = loadPageConfig("../pages/area/area.js");
+  const toasts = [];
+  const modals = [];
+  let sheetAnswers = [];
+  let backCount = 0;
+  Object.assign(global.wx, {
+    showToast: (options) => toasts.push(options.title),
+    showModal: (options) => {
+      modals.push(options);
+      if (options.success) options.success({ confirm: true });
+    },
+    showActionSheet: (options) => {
+      const tapIndex = sheetAnswers.shift();
+      if (tapIndex == null || tapIndex < 0) {
+        if (options.fail) options.fail({ errMsg: "showActionSheet:fail cancel" });
+      } else {
+        options.success({ tapIndex });
+      }
+    },
+    navigateBack: () => { backCount += 1; }
+  });
+
+  const emitted = [];
+  let initHandler = null;
+  const page = createPageInstance(config, {
+    getOpenerEventChannel: () => ({
+      on: (name, handler) => { if (name === "init") initHandler = handler; },
+      emit: (name, payload) => emitted.push({ name, payload })
+    })
+  });
+  page.onLoad();
+  initHandler({
+    center: { latitude: 31.2, longitude: 121.4 },
+    area: [],
+    entrances: [{ kind: "exit", name: "南门出口", note: "晚上关", latitude: 31.1995, longitude: 121.4 }]
+  });
+  assert.strictEqual(page.data.mode, "area", "没圈过范围时先圈范围");
+  assert.strictEqual(page.data.satellite, true);
+  assert.ok(page.data.includePoints.length >= 2);
+
+  // 真机上不会在点 marker 后 400ms 内再点地图；测试里除专门测这个保护的那次，都先清掉保护期。
+  const tap = (point, options) => {
+    if (!(options && options.keepGuard)) page.ignoreMapTapUntil = 0;
+    return page.onMapTap({ detail: point });
+  };
+  for (const point of SQUARE_AREA) await tap(point);
+  assert.strictEqual(page.data.pointCount, 4);
+  assert.strictEqual(page.data.polygons.length, 1);
+  assert.match(page.data.hintText, /已圈 4 个点，约 1\.1 万平方米/);
+
+  // 离停车场太远的点不加
+  await tap({ latitude: 31.25, longitude: 121.4 });
+  assert.strictEqual(page.data.pointCount, 4);
+  assert.match(toasts[toasts.length - 1], /离停车场位置约/);
+
+  // 点第 2 个点 → 移动：紧跟着的地图点击（marker 点击带出来的）忽略，下一次点击才移动
+  sheetAnswers = [0];
+  await page.onMarkerTap({ detail: { markerId: 101 } });
+  assert.strictEqual(page.data.moving, true);
+  assert.match(page.data.hintText, /把第 2 个点移到新位置/);
+  await tap({ latitude: 31.2006, longitude: 121.4006 }, { keepGuard: true });
+  assert.strictEqual(page.data.moving, true);
+  await tap({ latitude: 31.2006, longitude: 121.4006 });
+  assert.strictEqual(page.data.moving, false);
+  assert.deepStrictEqual(page.area[1], { latitude: 31.2006, longitude: 121.4006 });
+
+  // 删除第 4 个点，再撤销到 2 个点：还不能完成
+  sheetAnswers = [1];
+  page.ignoreMapTapUntil = 0;
+  await page.onMarkerTap({ detail: { markerId: 103 } });
+  assert.strictEqual(page.data.pointCount, 3);
+  page.undo();
+  assert.strictEqual(page.data.polygons.length, 0);
+  assert.strictEqual(page.data.polyline.length, 1, "两个点时先画折线");
+  page.finish();
+  assert.strictEqual(emitted.length, 0);
+  assert.match(modals[modals.length - 1].content, /至少需要 3 个点/);
+  await tap(SQUARE_AREA[2]);
+  await tap(SQUARE_AREA[3]);
+  assert.strictEqual(page.data.pointCount, 4);
+
+  // 标出入口：范围顶点不再显示，点地图选类型后添加；点已有出入口可删除
+  page.switchMode({ currentTarget: { dataset: { mode: "entrance" } } });
+  assert.ok(!page.data.markers.some((marker) => marker.id >= 100 && marker.id < 200));
+  sheetAnswers = [0];
+  await tap({ latitude: 31.2005, longitude: 121.4 });
+  assert.strictEqual(page.data.entranceCount, 2);
+  sheetAnswers = [2];
+  page.ignoreMapTapUntil = 0;
+  await page.onMarkerTap({ detail: { markerId: 200 } });
+  assert.strictEqual(page.data.entranceCount, 1);
+
+  page.finish();
+  assert.strictEqual(emitted.length, 1);
+  assert.strictEqual(emitted[0].name, "done");
+  assert.strictEqual(emitted[0].payload.area.length, 4);
+  assert.deepStrictEqual(emitted[0].payload.entrances.map((item) => item.kind), ["entrance"]);
+  assert.strictEqual(backCount, 1);
+
+  // 边交叉的范围不能完成
+  page.area = BOWTIE_AREA.slice();
+  page.finish();
+  assert.strictEqual(emitted.length, 1);
+  assert.match(modals[modals.length - 1].content, /交叉/);
+
+  // 再次进入：已有范围时直接进「标出入口」，名称和备注原样保留
+  let reopenInit = null;
+  const reopened = createPageInstance(config, {
+    getOpenerEventChannel: () => ({ on: (name, handler) => { reopenInit = handler; }, emit: (name, payload) => emitted.push({ name, payload }) })
+  });
+  reopened.onLoad();
+  reopenInit({
+    center: { latitude: 31.2, longitude: 121.4 },
+    area: SQUARE_AREA,
+    entrances: [{ kind: "exit", name: "南门出口", note: "晚上关", latitude: 31.1995, longitude: 121.4 }]
+  });
+  assert.strictEqual(reopened.data.mode, "entrance");
+  reopened.finish();
+  assert.deepStrictEqual(emitted[emitted.length - 1].payload.entrances[0], {
+    kind: "exit", name: "南门出口", latitude: 31.1995, longitude: 121.4, note: "晚上关"
+  });
+}
+
+function testHomeCardTapFocusesLotArea() {
+  installWxStorageMock();
+  const destination = { latitude: 31.21, longitude: 121.41, name: "目的地" };
+  const config = loadPageConfig("../pages/index/index.js", { getApp: () => ({ globalData: { destination } }) });
+  const navigations = [];
+  global.wx.navigateTo = (options) => navigations.push(options.url);
+  const includeCalls = [];
+
+  const gated = {
+    id: "gated", name: "小区停车场", isBest: true, priceKnown: true, fee: 5,
+    location: { latitude: 31.2, longitude: 121.4 }, area: SQUARE_AREA,
+    entrances: [{ kind: "entrance", name: "北门", note: "", latitude: 31.2005, longitude: 121.4 }],
+    recommendedEntranceIndex: 0
+  };
+  const plain = { id: "plain", name: "路边", priceKnown: true, fee: 3, location: { latitude: 31.205, longitude: 121.405 }, area: [], entrances: [] };
+  // index.js 在模块加载时就取了 getApp()，这里让它拿到带目的地的 app
+  const page = createPageInstance(config, { mapContext: { includePoints: (options) => includeCalls.push(options) } });
+  page.markerLotIds = {};
+  page.data.recommendations = [gated, plain];
+  page.data.visibleRecommendations = [gated, plain];
+  page.data.mapPoints = [destination, gated.location, plain.location];
+
+  page.onLotCardTap({ currentTarget: { dataset: { id: "gated" } } });
+  assert.strictEqual(page.data.selectedLotId, "gated");
+  assert.strictEqual(page.data.scrollIntoId, "", "从列表点的不再滚动列表");
+  assert.strictEqual(page.data.mapPolygons.length, 1);
+  assert.deepStrictEqual(page.data.mapPolygons[0].points, SQUARE_AREA);
+  assert.ok(page.data.mapMarkers.some((marker) => marker.id >= 1000 && /北门/.test(marker.callout.content)), "标出出入口");
+  assert.strictEqual(includeCalls.length, 1);
+  const focusPoints = includeCalls[0].points;
+  assert.ok(SQUARE_AREA.every((point) => focusPoints.some((item) => item.latitude === point.latitude && item.longitude === point.longitude)));
+  assert.ok(!focusPoints.some((item) => item.latitude === destination.latitude), "居中到停车场本身，不带上目的地");
+  assert.deepStrictEqual(navigations, []);
+
+  // 再点一次进详情
+  page.onLotCardTap({ currentTarget: { dataset: { id: "gated" } } });
+  assert.strictEqual(navigations.length, 1);
+  assert.match(navigations[0], /pages\/detail\/detail\?id=gated/);
+
+  // 没圈范围的停车场：不画范围，仍然居中到它
+  page.onLotCardTap({ currentTarget: { dataset: { id: "plain" } } });
+  assert.deepStrictEqual(page.data.mapPolygons, []);
+  assert.strictEqual(includeCalls.length, 2);
+  assert.ok(includeCalls[1].points.length >= 3);
+
+  page.showAllLots();
+  assert.strictEqual(page.data.selectedLotId, "");
+  assert.deepStrictEqual(page.data.mapPolygons, []);
+  assert.deepStrictEqual(includeCalls[2].points, page.data.mapPoints);
+
+  // 选中后换排序：选中清掉，视野回到全部停车场
+  page.onLotCardTap({ currentTarget: { dataset: { id: "gated" } } });
+  page.applyRecommendations([gated, plain], destination);
+  assert.strictEqual(page.data.selectedLotId, "");
+  assert.deepStrictEqual(page.data.mapPolygons, []);
+  assert.deepStrictEqual(includeCalls[includeCalls.length - 1].points, page.data.mapPoints);
+}
+
+function testAddPageAreaEditorRoundTrip() {
+  const config = loadAddPageConfig();
+  const toasts = [];
+  let navigation = null;
+  global.wx.showToast = (options) => toasts.push(options.title);
+  global.wx.navigateTo = (options) => { navigation = options; };
+  const page = createPageInstance(config);
+
+  page.openAreaEditor();
+  assert.strictEqual(navigation, null);
+  assert.strictEqual(toasts.pop(), "请先选好停车场位置");
+
+  page.setData({
+    "form.name": "某小区",
+    "form.address": "某路",
+    "form.parkingType": "offstreet",
+    "form.latitude": "31.2",
+    "form.longitude": "121.4",
+    "form.entrances": [{ kind: "entrance", name: "北门", note: "限高2米", latitude: 31.2005, longitude: 121.4 }]
+  });
+  page.openAreaEditor();
+  assert.strictEqual(navigation.url, "/pages/area/area");
+  let initPayload = null;
+  navigation.success({ eventChannel: { emit: (name, payload) => { initPayload = { name, payload }; } } });
+  assert.strictEqual(initPayload.name, "init");
+  assert.deepStrictEqual(initPayload.payload.center, { latitude: 31.2, longitude: 121.4 });
+  assert.strictEqual(initPayload.payload.entrances[0].name, "北门");
+
+  navigation.events.done({
+    area: SQUARE_AREA,
+    entrances: [
+      { kind: "entrance", name: "北门", note: "限高2米", latitude: 31.2005, longitude: 121.4 },
+      { kind: "exit", name: "", note: "", latitude: 31.1995, longitude: 121.4 }
+    ]
+  });
+  assert.strictEqual(page.data.form.area.length, 4);
+  assert.strictEqual(page.data.form.entrances.length, 2);
+  assert.match(page.data.areaSummaryText, /^已圈 4 个点，约 1\.1 万平方米$/);
+
+  const payload = page.buildApiPayload();
+  assert.strictEqual(payload.area.length, 4);
+  assert.strictEqual(payload.entrances[1].kind, "exit");
+
+  page.setData({ "form.area": BOWTIE_AREA });
+  assert.match(page.validate(page.data.form), /交叉/);
+
+  const addWxml = readProjectFile("pages/add/add.wxml");
+  assert.match(addWxml, /bindtap="openAreaEditor"/);
+  assert.doesNotMatch(addWxml, /relocateEntrance|bindtap="addEntrance"/);
+  const appJson = JSON.parse(readProjectFile("app.json"));
+  assert.ok(appJson.pages.includes("pages/area/area"));
+  const areaWxml = readProjectFile("pages/area/area.wxml");
+  assert.match(areaWxml, /bindtap="onMapTap"/);
+  assert.match(areaWxml, /bindpoitap="onPoiTap"/);
+  assert.match(areaWxml, /enable-satellite="\{\{satellite\}\}"/);
+  const indexWxml = readProjectFile("pages/index/index.wxml");
+  assert.match(indexWxml, /id="homeMap"/);
+  assert.match(indexWxml, /polygons="\{\{mapPolygons\}\}"/);
+  assert.match(indexWxml, /bindtap="onLotCardTap"/);
+  assert.match(indexWxml, /catchtap="goDetail"/);
+  assert.match(indexWxml, /bindtap="showAllLots"/);
+  assert.match(readProjectFile("pages/detail/detail.wxml"), /polygons="\{\{entrancePolygons\}\}"/);
+}
+
 async function testSenseNovaClient() {
   const calls = [];
   const originalFetch = global.fetch;
@@ -1804,6 +2191,11 @@ async function run() {
   await testParkingLotListAttachesRouteDistances();
   testLadderSegmentPricing();
   testNewEnergyOverrideOnlySavesApplicableFields();
+  testParkingAreaGeometry();
+  await testParkingAreaStorage();
+  await testAreaEditorPage();
+  testHomeCardTapFocusesLotArea();
+  testAddPageAreaEditorRoundTrip();
   console.log("all tests passed");
 }
 
