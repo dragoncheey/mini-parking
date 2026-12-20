@@ -782,7 +782,7 @@ async function testAddPageRetriesPhotoUploadBeforeRecognition() {
           localPath: "/tmp/local-photo.jpg"
         }],
         photoCount: 1,
-        form: { name: "", address: "", notes: "" },
+        form: { name: "", address: "", notes: "", newEnergyEnabled: false, newEnergyFreeMinutes: "120", newEnergyNotes: "" },
         isRecognizing: false,
         recognizeDisabled: false
       },
@@ -804,6 +804,8 @@ async function testAddPageRetriesPhotoUploadBeforeRecognition() {
     assert.strictEqual(recognitionCalls.length, 1);
     assert.strictEqual(recognitionCalls[0].payload.photoRefs.length, 1);
     assert.strictEqual(recognitionCalls[0].payload.photoRefs[0].storagePath, "evidence/photo.jpg");
+    assert.ok(!("newEnergyFreeMinutes" in recognitionCalls[0].payload.form), "没开新能源优惠时不把默认 120 分钟发给识别模型");
+    assert.ok(!("newEnergyEnabled" in recognitionCalls[0].payload.form));
   } finally {
     api.uploadImage = originalUploadImage;
     api.requestParkingRecognition = originalRequestParkingRecognition;
@@ -1649,6 +1651,71 @@ function testLadderSegmentPricing() {
   assert.match(readProjectFile("pages/add/add.wxml"), /停到第 360 分钟、每 360 分钟、收 5 元/);
 }
 
+function loadAddPageConfig() {
+  installWxStorageMock();
+  const pagePath = require.resolve("../pages/add/add.js");
+  const originalPage = global.Page;
+  let pageConfig = null;
+  global.Page = (config) => { pageConfig = config; };
+  try {
+    delete require.cache[pagePath];
+    require(pagePath);
+  } finally {
+    if (originalPage) global.Page = originalPage; else delete global.Page;
+    delete require.cache[pagePath];
+  }
+  return pageConfig;
+}
+
+function testNewEnergyOverrideOnlySavesApplicableFields() {
+  const pageConfig = loadAddPageConfig();
+  const buildPayload = (formOverrides) => pageConfig.buildApiPayload.call({
+    data: {
+      ...pageConfig.data,
+      evidencePhotos: [],
+      form: { ...pageConfig.data.form, name: "A", address: "B", latitude: "31", longitude: "120", ...formOverrides }
+    }
+  });
+
+  // 按次收费（林园村委那种）：隐藏的「每小时单价」不再被存进新能源规则
+  const flat = buildPayload({
+    chargeType: "flat", flatDurationMinutes: "1440", flatPrice: "5", freeMinutes: "60",
+    newEnergyEnabled: true, newEnergyFreeMinutes: "120",
+    newEnergyBillingUnitMinutes: "60", newEnergyUnitPrice: "5", newEnergyFlatPrice: "3"
+  });
+  assert.deepStrictEqual(Object.keys(flat.pricing.pricingByVehicle.new_energy).sort(), ["flatPrice", "freeMinutes", "notes"]);
+  assert.strictEqual(flat.pricing.pricingByVehicle.new_energy.flatPrice, 3);
+
+  const hourly = buildPayload({
+    chargeType: "hourly", billingUnitMinutes: "60", unitPrice: "5",
+    newEnergyEnabled: true, newEnergyFreeMinutes: "120", newEnergyUnitPrice: "2", newEnergyFlatPrice: "9"
+  });
+  assert.strictEqual(hourly.pricing.pricingByVehicle.new_energy.unitPrice, 2);
+  assert.ok(!("flatPrice" in hourly.pricing.pricingByVehicle.new_energy));
+
+  const ladder = buildPayload({
+    chargeType: "ladder",
+    ladderRows: [{ id: "a", untilMinutes: "", billingUnitMinutes: "60", unitPrice: "5" }],
+    newEnergyEnabled: true, newEnergyFreeMinutes: "120", newEnergyUnitPrice: "2"
+  });
+  assert.ok(!("unitPrice" in ladder.pricing.pricingByVehicle.new_energy), "阶梯计费不使用新能源单价");
+
+  const off = buildPayload({ chargeType: "flat", flatPrice: "5", newEnergyEnabled: false, newEnergyFreeMinutes: "120" });
+  assert.ok(!off.pricing.pricingByVehicle, "没开新能源优惠就不写新能源规则");
+
+  // 识别出车型单独规则时提醒人工核对
+  const recognized = normalizeRecognition({
+    pricing: { chargeType: "flat", flatPrice: 5, freeMinutes: 60, pricingByVehicle: { new_energy: { freeMinutes: 120 } } }
+  });
+  assert.ok(recognized.warnings.some((item) => /新能源\/燃油车单独的收费规则/.test(item)));
+  assert.deepStrictEqual(normalizeRecognition({ pricing: { chargeType: "flat", flatPrice: 5 } }).warnings, []);
+
+  const modelClient = readProjectFile("server/modelClient.js");
+  assert.match(modelClient, /「所有车辆」「全部车辆」免费停放多久属于默认规则的 freeMinutes/);
+  const addWxml = readProjectFile("pages/add/add.wxml");
+  assert.match(addWxml, /wx:if="\{\{!isFlatChargeType && !isLadderChargeType\}\}">\s*<text class="field-label">收（元）/);
+}
+
 async function testSenseNovaClient() {
   const calls = [];
   const originalFetch = global.fetch;
@@ -1736,6 +1803,7 @@ async function run() {
   await testEntrancesMustBeNearLot();
   await testParkingLotListAttachesRouteDistances();
   testLadderSegmentPricing();
+  testNewEnergyOverrideOnlySavesApplicableFields();
   console.log("all tests passed");
 }
 

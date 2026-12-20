@@ -11,6 +11,8 @@ function buildUserPrompt(payload) {
     "JSON 字段：name, address, entrance, location{latitude,longitude}, pricing, availability, walkingPenaltyMinutes, confidence, evidenceSummary, warnings。",
     "pricing 字段结构：chargeType(hourly|flat|ladder), freeMinutes, billingUnitMinutes, unitPrice, maxDailyPrice, minCharge, flatDurationMinutes, flatPrice, flatRepeat, ladder, notes。",
     "pricing.pricingByVehicle 可包含 new_energy 和 fuel 覆盖规则；新能源与燃油车免费时长或价格不同必须分别写入，未识别到的字段不要编造。",
+    "只有收费牌上明确写了某种车型（如新能源车）单独的免费时长或价格，才输出 pricingByVehicle；「所有车辆」「全部车辆」免费停放多久属于默认规则的 freeMinutes，不要写进 pricingByVehicle。",
+    "「当前表单」里的值只是用户已填内容或默认值，不是收费牌上的信息，不要照抄成识别结果。",
     "按次/包段停车场示例：24小时10元 -> chargeType=flat, flatDurationMinutes=1440, flatPrice=10, flatRepeat=true；一次性20元 -> chargeType=flat, flatDurationMinutes=1440, flatPrice=20, flatRepeat=false。",
     "阶梯计费：ladder 每段为 {untilMinutes, billingUnitMinutes, unitPrice}。untilMinutes 是从入场开始累计到第几分钟为止（最后一段填 null）；这一段内每 billingUnitMinutes 分钟收 unitPrice 元。",
     "「前N小时X元」表示这一段一共 X 元（一口价），billingUnitMinutes 必须等于 N*60，不是每小时 X 元；只有写明「每小时X元」才用 billingUnitMinutes=60。",

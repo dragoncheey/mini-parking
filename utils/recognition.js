@@ -175,8 +175,11 @@ function normalizeRecognition(raw) {
   const normalizedPricing = normalizePricingRule(pricing);
   const pricingByVehicle = normalizePricingByVehicle(pricing);
 
+  const warnings = Array.isArray(source.warnings) ? source.warnings.map(String) : [];
   if (Object.keys(pricingByVehicle).length) {
     normalizedPricing.pricingByVehicle = pricingByVehicle;
+    // 车型单独规则最容易被误识别（比如把「所有车辆免费60分钟」当成新能源优惠），提醒人工核对。
+    warnings.push("识别出了新能源/燃油车单独的收费规则，请确认收费牌上确实写明；没有写的话请关闭「新能源车有优惠」。");
   }
 
   return {
@@ -194,7 +197,7 @@ function normalizeRecognition(raw) {
     walkingPenaltyMinutes: Math.max(0, toNumber(source.walkingPenaltyMinutes, 0)),
     confidence: clampConfidence(source.confidence),
     evidenceSummary: String(source.evidenceSummary || "").trim(),
-    warnings: Array.isArray(source.warnings) ? source.warnings.map(String) : []
+    warnings
   };
 }
 

@@ -227,11 +227,11 @@
             <text class="field-label">每天封顶（元）</text>
             <input class="field-input" type="digit" value="{{form.newEnergyMaxDailyPrice}}" data-key="newEnergyMaxDailyPrice" bindinput="onInput" placeholder="同上" />
           </view>
-          <view class="field" wx:if="{{!isFlatChargeType}}">
+          <view class="field" wx:if="{{!isFlatChargeType && !isLadderChargeType}}">
             <text class="field-label">每（分钟）</text>
             <input class="field-input" type="number" value="{{form.newEnergyBillingUnitMinutes}}" data-key="newEnergyBillingUnitMinutes" bindinput="onInput" placeholder="同上" />
           </view>
-          <view class="field" wx:if="{{!isFlatChargeType}}">
+          <view class="field" wx:if="{{!isFlatChargeType && !isLadderChargeType}}">
             <text class="field-label">收（元）</text>
             <input class="field-input" type="digit" value="{{form.newEnergyUnitPrice}}" data-key="newEnergyUnitPrice" bindinput="onInput" placeholder="同上" />
           </view>

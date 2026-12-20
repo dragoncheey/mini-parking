@@ -36,6 +36,18 @@ function pickEntranceKind() {
   });
 }
 
+// 发给识别模型的表单：没开「新能源车有优惠」时去掉新能源字段，
+// 否则模型会把默认的 120 分钟当成识别结果，凭空生成「新能源 2 小时免费」。
+function buildRecognitionForm(form) {
+  const source = form || {};
+  if (source.newEnergyEnabled) return source;
+  const result = {};
+  Object.keys(source).forEach((key) => {
+    if (key.indexOf("newEnergy") !== 0) result[key] = source[key];
+  });
+  return result;
+}
+
 function formCenter(form) {
   if (!form || isBlank(form.latitude) || isBlank(form.longitude)) return null;
   const center = { latitude: Number(form.latitude), longitude: Number(form.longitude) };
@@ -273,6 +285,7 @@ function formFromLot(lot) {
 
 Page({
   data: {
+    form: buildEmptyForm(),
     availabilityOptions,
     parkingTypeOptions,
     entranceKindLabels: ENTRANCE_KIND_LABELS,
@@ -830,7 +843,7 @@ Page({
       const uploadedPhotos = await this.ensureRecognitionPhotosUploaded(selectedPhotos, requestId);
       const photoRefs = this.buildRecognitionPhotoRefs(uploadedPhotos);
       const recognitionPayload = {
-        form: this.data.form,
+        form: buildRecognitionForm(this.data.form),
         textHint: this.data.form.notes
       };
 
@@ -993,11 +1006,13 @@ Page({
           notes: form.newEnergyNotes.trim() || `新能源${newEnergyFreeMinutes}分钟免费，之后按默认规则计费`
         }
       };
-      if (form.newEnergyBillingUnitMinutes.trim()) {
+      // 只保存和基础计费方式对应的字段：按次收费时的「每小时单价」、阶梯计费时的单价等
+      // 不参与计算，存进去只会让人误以为生效了（界面上也不显示这些字段）。
+      if (basePricing.chargeType === "hourly" && form.newEnergyBillingUnitMinutes.trim()) {
         basePricing.pricingByVehicle.new_energy.billingUnitMinutes =
           numberFromForm(form.newEnergyBillingUnitMinutes, basePricing.billingUnitMinutes);
       }
-      if (form.newEnergyUnitPrice.trim()) {
+      if (basePricing.chargeType === "hourly" && form.newEnergyUnitPrice.trim()) {
         basePricing.pricingByVehicle.new_energy.unitPrice =
           numberFromForm(form.newEnergyUnitPrice, basePricing.unitPrice);
       }
@@ -1005,11 +1020,11 @@ Page({
         basePricing.pricingByVehicle.new_energy.maxDailyPrice =
           numberFromForm(form.newEnergyMaxDailyPrice, basePricing.maxDailyPrice);
       }
-      if (form.newEnergyFlatDurationMinutes.trim()) {
+      if (basePricing.chargeType === "flat" && form.newEnergyFlatDurationMinutes.trim()) {
         basePricing.pricingByVehicle.new_energy.flatDurationMinutes =
           numberFromForm(form.newEnergyFlatDurationMinutes, basePricing.flatDurationMinutes || 1440);
       }
-      if (form.newEnergyFlatPrice.trim()) {
+      if (basePricing.chargeType === "flat" && form.newEnergyFlatPrice.trim()) {
         basePricing.pricingByVehicle.new_energy.flatPrice =
           numberFromForm(form.newEnergyFlatPrice, basePricing.flatPrice || 0);
       }
