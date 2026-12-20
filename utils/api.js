@@ -307,18 +307,35 @@ async function updateProfile(profile) {
 // Parking lots
 // ---------------------------------------------------------------------------
 
-async function getParkingLots(latitude, longitude, radius) {
+function hasPoint(point) {
+  return Boolean(point && point.latitude != null && point.longitude != null);
+}
+
+// destination 算步行路线，origin（用户当前位置）算驾车路线；服务端据此附上 routes。
+function routeQueryParams(destination, origin) {
   const params = [];
-  if (latitude != null) params.push("latitude=" + encodeURIComponent(latitude));
-  if (longitude != null) params.push("longitude=" + encodeURIComponent(longitude));
+  if (hasPoint(destination)) {
+    params.push("latitude=" + encodeURIComponent(destination.latitude));
+    params.push("longitude=" + encodeURIComponent(destination.longitude));
+  }
+  if (hasPoint(origin)) {
+    params.push("from_latitude=" + encodeURIComponent(origin.latitude));
+    params.push("from_longitude=" + encodeURIComponent(origin.longitude));
+  }
+  return params;
+}
+
+async function getParkingLots(latitude, longitude, radius, options) {
+  const params = routeQueryParams({ latitude, longitude }, options && options.origin);
   if (radius != null) params.push("radius=" + encodeURIComponent(radius));
   const path = "/api/parking-lots" + (params.length ? "?" + params.join("&") : "");
   const res = await request("GET", path);
   return res.data || [];
 }
 
-async function getParkingLotDetail(id) {
-  const path = "/api/parking-lots/" + encodeURIComponent(id);
+async function getParkingLotDetail(id, options) {
+  const params = routeQueryParams(options && options.destination, options && options.origin);
+  const path = "/api/parking-lots/" + encodeURIComponent(id) + (params.length ? "?" + params.join("&") : "");
   const res = await request("GET", path);
   return {
     lot: res.data || null,

@@ -1,52 +1,16 @@
 const { entranceLabel, getDrivableEntrances, normalizeEntrances } = require("./entrances");
-const EARTH_RADIUS_METERS = 6371000;
+const { calculateDistanceMeters, formatDistance, isValidCoordinate } = require("./geo");
+const { rankDrivableEntrances } = require("./routes");
 
-function toRadians(degrees) {
-  return degrees * Math.PI / 180;
-}
-
-function isValidCoordinate(location) {
-  return Boolean(
-    location
-      && Number.isFinite(Number(location.latitude))
-      && Number.isFinite(Number(location.longitude))
-  );
-}
-
-function calculateDistanceMeters(origin, target) {
-  if (!isValidCoordinate(origin) || !isValidCoordinate(target)) {
-    return null;
-  }
-
-  const lat1 = toRadians(Number(origin.latitude));
-  const lat2 = toRadians(Number(target.latitude));
-  const deltaLat = toRadians(Number(target.latitude) - Number(origin.latitude));
-  const deltaLng = toRadians(Number(target.longitude) - Number(origin.longitude));
-  const a = Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2)
-    + Math.cos(lat1) * Math.cos(lat2)
-    * Math.sin(deltaLng / 2) * Math.sin(deltaLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return Math.round(EARTH_RADIUS_METERS * c);
-}
+// 微信 showActionSheet 最多 6 项：出入口最多列 5 个，留一项给「复制坐标」。
+// 出入口更多时，详情页「怎么进」里能看到并导航到全部出入口。
+const MAX_NAVIGATION_ENTRANCES = 5;
+const MAX_COPIED_ENTRANCES = 5;
 
 function estimateWalkingMinutes(distanceMeters, extraMinutes) {
   const distance = Number.isFinite(Number(distanceMeters)) ? Number(distanceMeters) : 0;
   const penalty = Number.isFinite(Number(extraMinutes)) ? Number(extraMinutes) : 0;
   return Math.max(1, Math.ceil(distance / 80 + penalty));
-}
-
-function formatDistance(distanceMeters) {
-  const distance = Number(distanceMeters);
-  if (!Number.isFinite(distance)) {
-    return "距离待定位";
-  }
-
-  if (distance >= 1000) {
-    return `${(distance / 1000).toFixed(1)} km`;
-  }
-
-  return `${Math.max(1, Math.round(distance))} m`;
 }
 
 function getDefaultWxClient() {
@@ -115,7 +79,8 @@ function requestCurrentLocation(options) {
   }));
 }
 
-function openParkingLocation(lot) {
+// options.destination：用来挑「推荐」的出入口（开到口 + 走到目的地最快的那个）。
+function openParkingLocation(lot, options) {
   if (!lot || !isValidCoordinate(lot.location)) {
     wx.showToast({
       title: "缺少坐标",
@@ -124,7 +89,7 @@ function openParkingLocation(lot) {
     return;
   }
 
-  const actions = buildNavigationActions(lot);
+  const actions = buildNavigationActions(lot, options);
   wx.showActionSheet({
     itemList: actions.map((item) => item.label),
     success(res) {
@@ -136,11 +101,14 @@ function openParkingLocation(lot) {
   });
 }
 
-function buildNavigationActions(lot) {
+function buildNavigationActions(lot, options) {
   // 有能进车的出入口时，每个口一项，直接导航到口上；否则导航到停车场中心点。
-  const entrances = getDrivableEntrances(lot);
-  const actions = entrances.map((entrance) => ({
-    label: `导航到${entrance.label}`,
+  // 有距离数据时按「开到口 + 走到目的地」排序，第一个标为推荐。
+  const destination = options && options.destination;
+  const ranked = rankDrivableEntrances(lot, destination);
+  const showRecommended = ranked.length > 1 && ranked[0].cost != null;
+  const actions = ranked.slice(0, MAX_NAVIGATION_ENTRANCES).map((entrance, position) => ({
+    label: `导航到${entrance.label}${showRecommended && position === 0 ? "（推荐）" : ""}`,
     run() {
       openLocationFallback(lot, entrance);
     }
@@ -189,12 +157,20 @@ function openEntranceLocation(lot, index) {
   openLocationFallback(lot, { ...entrance, label: entranceLabel(entrance, index) });
 }
 
-function copyParkingLocation(lot, title) {
-  const text = [
+function buildCopiedLocationText(lot) {
+  const entranceLines = getDrivableEntrances(lot)
+    .slice(0, MAX_COPIED_ENTRANCES)
+    .map((entrance) => `${entrance.label}：${entrance.latitude},${entrance.longitude}`);
+  return [
     lot.name,
     lot.address,
-    `坐标：${lot.location.latitude},${lot.location.longitude}`
+    `${entranceLines.length ? "停车场" : ""}坐标：${lot.location.latitude},${lot.location.longitude}`,
+    ...entranceLines
   ].filter(Boolean).join("\n");
+}
+
+function copyParkingLocation(lot, title) {
+  const text = buildCopiedLocationText(lot);
 
   wx.setClipboardData({
     data: text,
@@ -208,6 +184,8 @@ function copyParkingLocation(lot, title) {
 }
 
 module.exports = {
+  MAX_NAVIGATION_ENTRANCES,
+  buildCopiedLocationText,
   buildNavigationActions,
   calculateDistanceMeters,
   copyParkingLocation,

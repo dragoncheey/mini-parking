@@ -126,7 +126,8 @@
               <view class="lot-rank {{item.isBest ? 'is-best' : ''}}">{{item.isBest ? '荐' : item.rank}}</view>
               <view class="lot-info">
                 <text class="lot-name">{{item.name}}</text>
-                <text class="lot-meta">{{item.parkingTypeText}} · 距目的地 {{item.distanceText}} · 步行 {{item.walkingMinutes}} 分钟</text>
+                <text class="lot-meta">{{item.parkingTypeText}} · 到目的地{{item.walkSummaryText}}</text>
+                <text wx:if="{{item.routeHintText}}" class="lot-route">{{item.routeHintText}}</text>
               </view>
               <view class="lot-price">
                 <text class="lot-fee {{!item.priceKnown ? 'is-unknown' : (item.fee === 0 ? 'is-free' : '')}}">{{item.feeText}}</text>

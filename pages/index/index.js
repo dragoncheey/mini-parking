@@ -315,11 +315,18 @@ Page({
 
     this.setData({ loading: true });
     let lots;
+    // 带上当前位置，服务端会算到各停车场入口的驾车路线距离；目的地用来算步行路线距离。
+    const routeOptions = { origin: app.globalData.userLocation || null };
     try {
-      lots = await asyncGetAllParkingLots(destination.latitude, destination.longitude, SEARCH_RADIUS_METERS);
+      lots = await asyncGetAllParkingLots(destination.latitude, destination.longitude, SEARCH_RADIUS_METERS, routeOptions);
       let searchRadiusMeters = SEARCH_RADIUS_METERS;
       if (lots.length < MIN_RESULTS_BEFORE_WIDENING) {
-        const wideLots = await asyncGetAllParkingLots(destination.latitude, destination.longitude, WIDE_SEARCH_RADIUS_METERS);
+        const wideLots = await asyncGetAllParkingLots(
+          destination.latitude,
+          destination.longitude,
+          WIDE_SEARCH_RADIUS_METERS,
+          routeOptions
+        );
         if (wideLots.length > lots.length) {
           lots = wideLots;
           searchRadiusMeters = WIDE_SEARCH_RADIUS_METERS;
@@ -444,7 +451,9 @@ Page({
     const entranceTargets = {};
     const selectedLot = selectedLotId && recommendations.find((lot) => lot.id === selectedLotId);
     if (selectedLot) {
-      buildEntranceMarkers(selectedLot, ENTRANCE_MARKER_START_ID).forEach((marker) => {
+      buildEntranceMarkers(selectedLot, ENTRANCE_MARKER_START_ID, {
+        recommendedIndex: selectedLot.recommendedEntranceIndex
+      }).forEach((marker) => {
         entranceTargets[marker.id] = { lot: selectedLot, index: marker.entranceIndex };
         delete marker.entranceIndex;
         markers.push(marker);
@@ -656,7 +665,7 @@ Page({
 
   openNavigation(event) {
     const lot = this.findLoadedLot(event.currentTarget.dataset.id);
-    if (lot) openParkingLocation(lot);
+    if (lot) openParkingLocation(lot, { destination: app.globalData.destination });
   },
 
   navigateToDetail(id) {

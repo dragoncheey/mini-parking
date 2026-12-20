@@ -429,6 +429,16 @@ page {
   line-height: 1.4;
 }
 
+.lot-route {
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #2f6fb2;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .lot-price {
   flex-shrink: 0;
   margin-left: 16rpx;

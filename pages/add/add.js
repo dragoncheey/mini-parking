@@ -11,11 +11,14 @@ const LOGIN_KEY = "parkingLoginState";
 const CURRENT_USER_KEY = "parkingCurrentUser";
 const EVIDENCE_IMAGE_QUALITY = 70;
 const { calculateParkingFee, formatMoney } = require("../../utils/pricing");
-const { requestCurrentLocation } = require("../../utils/location");
+const { formatDistance, requestCurrentLocation } = require("../../utils/location");
+const { calculateDistanceMeters } = require("../../utils/geo");
 const {
   ENTRANCE_KINDS,
   ENTRANCE_KIND_LABELS,
   MAX_ENTRANCES,
+  MAX_ENTRANCE_DISTANCE_METERS,
+  findFarEntrances,
   normalizeEntrances
 } = require("../../utils/entrances");
 
@@ -31,6 +34,25 @@ function pickEntranceKind() {
       fail: () => resolve(null)
     });
   });
+}
+
+function formCenter(form) {
+  if (!form || isBlank(form.latitude) || isBlank(form.longitude)) return null;
+  const center = { latitude: Number(form.latitude), longitude: Number(form.longitude) };
+  return Number.isFinite(center.latitude) && Number.isFinite(center.longitude) ? center : null;
+}
+
+// 选的点离停车场中心太远时提示并放弃，返回 false。
+function confirmEntranceNearCenter(form, picked) {
+  const distance = calculateDistanceMeters(formCenter(form), picked);
+  if (distance == null || distance <= MAX_ENTRANCE_DISTANCE_METERS) return true;
+  wx.showModal({
+    title: "离停车场太远",
+    content: `这个点离停车场位置约 ${formatDistance(distance)}，出入口需要在 ${MAX_ENTRANCE_DISTANCE_METERS / 1000} 公里以内。请重新选择，或先确认停车场位置是否正确。`,
+    showCancel: false,
+    confirmText: "知道了"
+  });
+  return false;
 }
 
 function chooseLocationNear(center) {
@@ -859,7 +881,7 @@ Page({
     const entrances = this.data.form.entrances || [];
     if (entrances.length >= MAX_ENTRANCES) return;
     const picked = await chooseLocationNear(this.data.form);
-    if (!picked) return;
+    if (!picked || !confirmEntranceNearCenter(this.data.form, picked)) return;
     const kind = await pickEntranceKind();
     if (!kind) return;
     this.setData({
@@ -878,7 +900,7 @@ Page({
     const entrance = (this.data.form.entrances || [])[index];
     if (!entrance) return;
     const picked = await chooseLocationNear(entrance);
-    if (!picked) return;
+    if (!picked || !confirmEntranceNearCenter(this.data.form, picked)) return;
     this.setData({
       [`form.entrances[${index}].latitude`]: picked.latitude,
       [`form.entrances[${index}].longitude`]: picked.longitude
@@ -909,8 +931,13 @@ Page({
     if (!form.name.trim()) return "请填写停车场名称";
     if (!form.address.trim()) return "请填写地址";
     if (!form.parkingType) return "请选择停车场类型";
-    if (!Number.isFinite(Number(form.latitude)) || !Number.isFinite(Number(form.longitude))) {
+    const center = formCenter(form);
+    if (!center) {
       return "请填写有效坐标";
+    }
+    const farEntrance = findFarEntrances(center, form.entrances)[0];
+    if (farEntrance) {
+      return `${farEntrance.label}离停车场 ${formatDistance(farEntrance.distanceMeters)}，请检查位置`;
     }
     if (form.chargeType === "flat") {
       if (numberFromForm(form.flatDurationMinutes, 0) <= 0) return "按次/包段时长必须大于 0";

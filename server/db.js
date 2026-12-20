@@ -1,4 +1,8 @@
-const { normalizeEntrances } = require("../utils/entrances");
+const {
+  MAX_ENTRANCE_DISTANCE_METERS,
+  findFarEntrances,
+  normalizeEntrances
+} = require("../utils/entrances");
 const { createClient } = require("@supabase/supabase-js");
 const crypto = require("crypto");
 const path = require("path");
@@ -412,6 +416,18 @@ async function getAllParkingLots({ latitude, longitude, radiusMeters } = {}) {
   return rows;
 }
 
+// 出入口必须在停车场中心点附近：选点选错（比如选到了几公里外）会让停车场出现在错误的搜索结果里。
+function assertEntrancesNearCenter(center, entrances) {
+  const far = findFarEntrances(center, entrances);
+  if (!far.length) return;
+  const error = new Error(
+    `entrance too far from parking lot: ${far.map((item) => `${item.label} ${item.distanceMeters}m`).join(", ")}`
+      + ` (max ${MAX_ENTRANCE_DISTANCE_METERS}m)`
+  );
+  error.code = "ENTRANCE_TOO_FAR";
+  throw error;
+}
+
 async function createParkingLot(lotData) {
   const supabase = getSupabase();
 
@@ -447,6 +463,7 @@ async function createParkingLot(lotData) {
   // 没填出入口时不写这一列，迁移执行前的老库也能正常新建。
   const entrances = normalizeEntrances(lotData.entrances);
   if (entrances.length) {
+    assertEntrancesNearCenter({ latitude: row.latitude, longitude: row.longitude }, entrances);
     row.entrances = entrances;
   }
 
@@ -499,6 +516,17 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
   // 出入口整组替换。老库没有 entrances 列时跳过，避免整次更新失败。
   if (lotData.entrances !== undefined && Object.prototype.hasOwnProperty.call(existing, "entrances")) {
     updates.entrances = normalizeEntrances(lotData.entrances);
+  }
+
+  // 改了中心点或出入口，都要检查出入口还在停车场附近。
+  if (updates.entrances !== undefined || updates.latitude !== undefined || updates.longitude !== undefined) {
+    assertEntrancesNearCenter(
+      {
+        latitude: updates.latitude !== undefined ? updates.latitude : existing.latitude,
+        longitude: updates.longitude !== undefined ? updates.longitude : existing.longitude
+      },
+      updates.entrances !== undefined ? updates.entrances : existing.entrances
+    );
   }
 
   let pricingChanged = false;

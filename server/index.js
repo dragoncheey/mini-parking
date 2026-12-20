@@ -8,6 +8,7 @@ const { extractOpenid, generateToken, getAuthTokenSecret } = require("./auth");
 const { buildMockRecognition } = require("../utils/recognition");
 const { recognizeWithSenseNovaApi } = require("./modelClient");
 const db = require("./db");
+const { createRouteDistanceService } = require("./routeDistance");
 
 loadLocalEnv();
 getAuthTokenSecret();
@@ -389,6 +390,41 @@ async function handleUpdateProfile(req, res, openid) {
   sendJson(res, 200, { user });
 }
 
+// 路线距离服务：首次使用时按环境变量创建；测试可替换。
+let routeDistanceService = null;
+
+function getRouteDistanceService() {
+  if (!routeDistanceService) {
+    routeDistanceService = createRouteDistanceService();
+  }
+  return routeDistanceService;
+}
+
+function setRouteDistanceServiceForTests(service) {
+  routeDistanceService = service || null;
+}
+
+function readPointParam(url, latitudeKey, longitudeKey) {
+  const latitude = url.searchParams.get(latitudeKey);
+  const longitude = url.searchParams.get(longitudeKey);
+  if (latitude == null || longitude == null || latitude.trim() === "" || longitude.trim() === "") return null;
+  const point = { latitude: Number(latitude), longitude: Number(longitude) };
+  return Number.isFinite(point.latitude) && Number.isFinite(point.longitude)
+    && Math.abs(point.latitude) <= 90 && Math.abs(point.longitude) <= 180
+    ? point
+    : null;
+}
+
+// latitude/longitude 是停车目的地（算步行路线），from_latitude/from_longitude 是用户当前位置（算驾车路线）。
+async function attachRouteDistances(lots, url) {
+  const destination = readPointParam(url, "latitude", "longitude");
+  if (!destination) return;
+  await getRouteDistanceService().annotateLots(lots, {
+    destination,
+    origin: readPointParam(url, "from_latitude", "from_longitude")
+  });
+}
+
 async function handleListParkingLots(req, res) {
   const url = parseUrl(req);
   const latitude = url.searchParams.get("latitude");
@@ -403,6 +439,7 @@ async function handleListParkingLots(req, res) {
   }
 
   const lots = await db.getAllParkingLots(opts);
+  await attachRouteDistances(lots, url);
   sendJson(res, 200, { data: lots });
 }
 
@@ -411,6 +448,7 @@ async function handleGetParkingLot(req, res, params, openid) {
   if (!lot) {
     return sendError(res, 404, "parking lot not found", "NOT_FOUND");
   }
+  await attachRouteDistances([lot], parseUrl(req));
 
   let userVote = null;
   if (openid) {
@@ -890,6 +928,9 @@ function createAppServer() {
     if (err.message.includes("not authorized")) {
       return sendError(res, 403, err.message, "FORBIDDEN", requestId);
     }
+    if (err.code === "ENTRANCE_TOO_FAR") {
+      return sendError(res, 400, err.message, "ENTRANCE_TOO_FAR", requestId);
+    }
     if (err.message.includes("PLATE_DUPLICATED")) {
       return sendError(res, 409, "PLATE_DUPLICATED", "PLATE_DUPLICATED", requestId);
     }
@@ -925,5 +966,6 @@ if (require.main === module) {
 module.exports = {
   isMockLoginAllowed,
   createAppServer,
+  setRouteDistanceServiceForTests,
   startServer
 };

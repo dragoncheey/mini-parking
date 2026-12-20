@@ -1,4 +1,5 @@
 const { normalizeEntrances } = require("./entrances");
+const { normalizeRoutes } = require("./routes");
 const api = require("./api");
 
 const CURRENT_USER_KEY = "parkingCurrentUser";
@@ -125,6 +126,7 @@ function normalizeParkingLot(lot) {
       longitude
     },
     entrances: normalizeEntrances(source.entrances),
+    routes: normalizeRoutes(source.routes),
     access: {
       entrance: access.entrance || source.entrance_tip || "入口待补充",
       walkingPenaltyMinutes: access.walkingPenaltyMinutes || source.walk_extra_minutes || 0,
@@ -198,13 +200,15 @@ function selectCurrentVehicle(vehicles) {
 // Pure API methods (online only — no offline fallback)
 // ---------------------------------------------------------------------------
 
-async function asyncGetAllParkingLots(latitude, longitude, radius) {
-  const lots = await api.getParkingLots(latitude, longitude, radius);
+// options.origin：用户当前位置，服务端用它算到各入口的驾车路线距离。
+async function asyncGetAllParkingLots(latitude, longitude, radius, options) {
+  const lots = await api.getParkingLots(latitude, longitude, radius, options);
   return (Array.isArray(lots) ? lots : []).map(decorateLot);
 }
 
-async function asyncGetParkingLotDetail(id) {
-  const result = await api.getParkingLotDetail(id);
+// options.destination / options.origin：用于附上步行、驾车路线距离。
+async function asyncGetParkingLotDetail(id, options) {
+  const result = await api.getParkingLotDetail(id, options);
   if (!result.lot) {
     return { lot: null, userVote: null };
   }

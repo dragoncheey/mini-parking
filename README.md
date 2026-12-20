@@ -9,6 +9,7 @@
 - 通过微信地图选点或当前位置设置目的地，并只推荐目的地 3 公里内的停车场。
 - 首页使用微信内嵌 `map` 组件展示目的地和候选停车场 marker。
 - 综合推荐不只按价格排序，会叠加步行距离、数据新鲜度和可信度。
+- 距离按路线算，不按地图直线：步行距离是目的地到停车场出入口的步行路线，驾车距离是当前位置到能进车的入口的驾车路线（见下方「路线距离」）。
 - 支持手动录入/用户分享停车场数据，数据通过线上 API 持久化到 Supabase。
 - 登录用户才允许上报停车场；停车场会展示上报用户头像/昵称作为数据来源。
 - 支持车辆管理，可录入新能源小型车和燃油小型车车牌，并选择当前车辆。
@@ -58,7 +59,7 @@ npm run dev:api
 
 - `GET /health`：健康检查。
 - `POST /api/login`：微信登录；未配置 `WX_APPID` / `WX_APP_SECRET` 时使用 `code` 作为本地 mock openid。
-- `GET /api/parking-lots`、`GET /api/parking-lots/:id`：停车场列表和详情。
+- `GET /api/parking-lots`、`GET /api/parking-lots/:id`：停车场列表和详情。`latitude`/`longitude` 是目的地，可选 `from_latitude`/`from_longitude` 是用户当前位置；配置了路线服务时，返回的停车场带 `routes`（见下方「路线距离」）。
 - `POST /api/parking-lots`、`PUT /api/parking-lots/:id`：上报和维护停车场。
 - `POST /api/parking-lots/:id/vote`：点赞/踩。
 - `GET /api/vehicles`、`POST /api/vehicles`、`DELETE /api/vehicles/:id`：车辆管理。
@@ -81,6 +82,27 @@ MODEL_API_MOCK=0
 不要把模型密钥写进小程序代码或提交到仓库。小程序包会下发到用户设备，密钥必须只存在服务端环境变量里。
 
 当前识别默认使用支持图片输入的 `sensenova-6.7-flash-lite`，通过 SenseNova OpenAI 兼容接口 `POST https://token.sensenova.cn/v1/chat/completions` 调用。服务端会把小程序上传的照片 base64 转为 `image_url` data URL，多张图片会和文本提示一起发送给模型。
+
+## 路线距离
+
+停车场的距离不用地图直线算（隔着河、高架、围墙时直线距离会严重偏短），而是由服务端调用腾讯位置服务 WebService「距离矩阵」（`https://apis.map.qq.com/ws/distance/v1/matrix`）计算：
+
+- 步行：目的地 ↔ 停车场每个出入口（出口也算，通常能走人；没标出入口时用中心点）。取最近的口，用于「到目的地步行 X」、步行分钟数、综合排序和「离得最近」排序。
+- 驾车：用户当前位置 → 每个能进车的入口（入口/出入口；没有时用中心点）。用于卡片上的「驾车 X km」，以及推荐从哪个口进。
+- 推荐入口：按「开到这个口 + 从这个口走到目的地」的总耗时最短来选；导航菜单第一项标「（推荐）」，详情页对应出入口标「推荐」。
+
+在服务端环境变量（本地 `.env`，生产 `.env.server`）中配置：
+
+```bash
+TENCENT_MAP_KEY=腾讯位置服务 key（需开启 WebService）
+TENCENT_MAP_SK=签名校验 SK（key 开启了签名校验时填写，否则留空）
+TENCENT_MAP_TIMEOUT_MS=2500
+```
+
+- 没配 `TENCENT_MAP_KEY`、请求超时、配额用完或某个点附近没有路时，对应停车场退回直线距离，界面上明确标为「直线」，不会冒充步行距离。
+- 计费按「计算次数」（起终点对数）算：每次搜索约为「停车场出入口数 + 能进车的口数」次。服务端按点对缓存（步行 24 小时、驾车 30 分钟，起点精确到约 11 米），key 无效或配额用完时暂停请求 1～10 分钟。
+- 搜索范围（3 公里/10 公里）仍按直线判断「在不在范围内」，只决定候选集合；展示和排序用路线距离。
+- 目的地和用户当前位置会经服务端发给腾讯位置服务，需在小程序用户隐私保护指引中说明位置信息的用途和第三方。
 
 ## Deployment
 
@@ -106,7 +128,8 @@ Tencent CloudBase is no longer part of the production runtime.
 - `pricing.pricingByVehicle.new_energy` / `pricing.pricingByVehicle.fuel`：按车型覆盖默认收费规则；未填写的字段会继承默认规则。
 - `availability`：`high`、`medium`、`low`、`unknown`。历史字段，新分享不再填写，也不参与推荐。
 - `parking_type`：`offstreet`（停车场/车库）、`street`（路边停车位）、`unknown`（老数据，按名称推测）。
-- `entrances`：出入口列表 `[{kind, name, latitude, longitude, note}]`，`kind` 为 `entrance`/`exit`/`both`。停车场自身坐标是中心点；搜索时中心点或任一出入口在半径内即命中，距离取最近的点，导航可选具体出入口（出口不作为导航目标）。共用逻辑在 `utils/entrances.js`。
+- `entrances`：出入口列表 `[{kind, name, latitude, longitude, note}]`，`kind` 为 `entrance`/`exit`/`both`。停车场自身坐标是中心点；搜索时中心点或任一出入口在半径内即命中，导航可选具体出入口（出口不作为导航目标）。出入口必须在中心点 1 公里内，录入页和服务端都会拦截。共用逻辑在 `utils/entrances.js`。
+- `routes`（接口返回，不入库）：`{ provider, walking: [{ entranceIndex, meters, seconds }], driving: [...] }`，`entranceIndex` 为出入口下标，`-1` 表示中心点。计算逻辑在 `utils/routes.js`、`server/routeDistance.js`。
 - `evidence.photos`：拍照/上传的收费牌或入口证据。
 - `evidence.recognitionStatus`：识别/复核状态。
 - `evidence.recognitionWarnings`：模型或 mock 识别给出的复核提示。
@@ -129,7 +152,8 @@ Tencent CloudBase is no longer part of the production runtime.
 
 微信小程序不能任意拉起手机里的第三方原生 App。当前代码会弹出导航选项：
 
-- `微信位置页`：调用 `wx.openLocation` 打开系统微信地图位置页。
-- `复制坐标`：复制停车场名称、地址和经纬度，便于手动粘贴到其他地图。
+- `导航到某某入口`：标了能进车的出入口时，每个口一项（最多 5 项，微信菜单上限 6 项），按推荐顺序排列；全部出入口可在详情页「怎么进」里逐个导航。
+- `微信位置页`：没有出入口时，调用 `wx.openLocation` 打开停车场中心点的微信地图位置页。
+- `复制坐标`：复制停车场名称、地址、经纬度和各入口坐标，便于手动粘贴到其他地图。
 
 `wx.openLocation` 失败时会自动复制地址和坐标。

@@ -428,6 +428,33 @@ button.bar-share {
   text-overflow: ellipsis;
 }
 
+.entrance-name-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.entrance-name-row .entrance-name {
+  min-width: 0;
+}
+
+.entrance-badge {
+  flex: 0 0 auto;
+  margin-left: 10rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  color: #1a7f64;
+  background: #e3f3ee;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.entrance-route {
+  margin-top: 4rpx;
+  color: #2f6fb2;
+  font-size: 23rpx;
+}
+
 .entrance-note {
   margin-top: 4rpx;
   color: #74807c;

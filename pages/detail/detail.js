@@ -22,20 +22,30 @@ function buildReportSummaryText(byType) {
     .join("、");
 }
 const { recommendParkingLots } = require("../../utils/recommendation");
-const { openEntranceLocation, openParkingLocation } = require("../../utils/location");
+const { buildCopiedLocationText, openEntranceLocation, openParkingLocation } = require("../../utils/location");
 const {
   ENTRANCE_KIND_LABELS,
   buildEntranceMarkers,
   entranceLabel,
   normalizeEntrances
 } = require("../../utils/entrances");
+const { formatDrivingText, formatWalkingLegText, summarizeLotRoutes } = require("../../utils/routes");
+
+function getRouteContext() {
+  return {
+    destination: app.globalData.destination || app.globalData.userLocation || null,
+    origin: app.globalData.userLocation || null
+  };
+}
 
 const LOT_MARKER_ID = 1;
 const ENTRANCE_MARKER_START_ID = 100;
 
-// 详情页小地图：停车场中心点 + 全部出入口。
-function buildEntranceMapState(lot) {
+// 详情页小地图：停车场中心点 + 全部出入口；列表里每个口带上到目的地的步行距离、驾车距离和推荐标记。
+function buildEntranceMapState(lot, destination) {
   const entrances = normalizeEntrances(lot.entrances);
+  const routeSummary = summarizeLotRoutes(lot, destination);
+  const recommendedIndex = routeSummary.recommendedEntrance ? routeSummary.recommendedEntrance.index : null;
   const markers = [{
     id: LOT_MARKER_ID,
     latitude: Number(lot.location.latitude),
@@ -54,18 +64,27 @@ function buildEntranceMapState(lot) {
       display: "ALWAYS"
     }
   }];
-  buildEntranceMarkers(lot, ENTRANCE_MARKER_START_ID).forEach((marker) => {
+  buildEntranceMarkers(lot, ENTRANCE_MARKER_START_ID, { recommendedIndex }).forEach((marker) => {
     delete marker.entranceIndex;
     markers.push(marker);
   });
   return {
-    entranceList: entrances.map((entrance, index) => ({
-      index,
-      kind: entrance.kind,
-      kindLabel: ENTRANCE_KIND_LABELS[entrance.kind],
-      label: entranceLabel(entrance, index),
-      note: entrance.note
-    })),
+    entranceList: entrances.map((entrance, index) => {
+      const walkLeg = routeSummary.walkingLegs.find((leg) => leg.entranceIndex === index);
+      const driveLeg = routeSummary.drivingLegs.find((leg) => leg.entranceIndex === index);
+      return {
+        index,
+        kind: entrance.kind,
+        kindLabel: ENTRANCE_KIND_LABELS[entrance.kind],
+        label: entranceLabel(entrance, index),
+        note: entrance.note,
+        recommended: index === recommendedIndex,
+        routeText: [
+          walkLeg ? `距目的地${formatWalkingLegText(walkLeg)}` : "",
+          formatDrivingText(driveLeg)
+        ].filter(Boolean).join(" · ")
+      };
+    }),
     entranceMarkers: markers,
     entrancePoints: markers.map((marker) => ({ latitude: marker.latitude, longitude: marker.longitude }))
   };
@@ -124,8 +143,9 @@ Page({
     let userVote = null;
     let reportSummary = { total: 0, byType: {}, latest: [] };
 
+    const routeContext = getRouteContext();
     try {
-      const result = await asyncGetParkingLotDetail(id);
+      const result = await asyncGetParkingLotDetail(id, routeContext);
       lot = result.lot;
       userVote = result.userVote;
       reportSummary = result.reports || reportSummary;
@@ -151,7 +171,7 @@ Page({
     const detail = recommendParkingLots({
       lots: [lot],
       durationMinutes,
-      destination: app.globalData.destination || app.globalData.userLocation,
+      destination: routeContext.destination,
       vehicleType: currentVehicle ? currentVehicle.vehicleType : ""
     })[0];
     const evidence = lot.evidence || {};
@@ -182,7 +202,7 @@ Page({
       reportSummaryText: buildReportSummaryText(reportSummary.byType),
       voteUp: (lot.voteStats && lot.voteStats.up) || 0,
       voteDown: (lot.voteStats && lot.voteStats.down) || 0,
-      ...buildEntranceMapState(lot)
+      ...buildEntranceMapState(lot, routeContext.destination)
     });
   },
 
@@ -199,7 +219,7 @@ Page({
   },
 
   openNavigation() {
-    openParkingLocation(this.data.lot);
+    openParkingLocation(this.data.lot, { destination: getRouteContext().destination });
   },
 
   openOwnerMenu() {
@@ -340,11 +360,7 @@ Page({
   copyLocation() {
     const lot = this.data.lot;
     if (!lot) return;
-    const text = [
-      lot.name,
-      lot.address,
-      `坐标：${lot.location.latitude},${lot.location.longitude}`
-    ].filter(Boolean).join("\n");
+    const text = buildCopiedLocationText(lot);
 
     wx.setClipboardData({
       data: text,

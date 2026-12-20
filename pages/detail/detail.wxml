@@ -25,7 +25,7 @@
       <view class="stat-row">
         <view class="stat-item">
           <text class="stat-value">{{detail.distanceText}}</text>
-          <text class="stat-label">距目的地</text>
+          <text class="stat-label">{{detail.distanceSource === 'route' ? '步行到目的地' : '直线距离'}}</text>
         </view>
         <view class="stat-item">
           <text class="stat-value">{{detail.walkingMinutes}} 分钟</text>
@@ -70,7 +70,11 @@
       >
         <text class="entrance-kind is-{{item.kind}}">{{item.kindLabel}}</text>
         <view class="entrance-copy">
-          <text class="entrance-name">{{item.label}}</text>
+          <view class="entrance-name-row">
+            <text class="entrance-name">{{item.label}}</text>
+            <text wx:if="{{item.recommended}}" class="entrance-badge">推荐</text>
+          </view>
+          <text wx:if="{{item.routeText}}" class="entrance-route">{{item.routeText}}</text>
           <text wx:if="{{item.note}}" class="entrance-note">{{item.note}}</text>
         </view>
         <text class="entrance-go">导航 ›</text>

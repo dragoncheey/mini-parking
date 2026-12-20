@@ -1249,6 +1249,372 @@ async function testParkingLotEntrances() {
   }
 }
 
+// 腾讯距离矩阵的假实现：按 mode 返回预设的距离；记录每次请求的 URL。
+function createFakeMatrixFetch(handler) {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    const parsed = new URL(url);
+    const call = {
+      url,
+      mode: parsed.searchParams.get("mode"),
+      from: parsed.searchParams.get("from"),
+      to: parsed.searchParams.get("to").split(";"),
+      sig: parsed.searchParams.get("sig"),
+      signal: init && init.signal
+    };
+    calls.push(call);
+    const body = await handler(call);
+    return { json: async () => body };
+  };
+  return { fakeFetch, calls };
+}
+
+const silentLogger = { warn() {} };
+
+async function testRouteDistanceService() {
+  const crypto = require("crypto");
+  const { createRouteDistanceService, MAX_TARGETS_PER_REQUEST } = require("../server/routeDistance");
+
+  const destination = { latitude: 31.230412, longitude: 121.473701 };
+  const origin = { latitude: 31.2, longitude: 121.45 };
+  const buildLots = () => ([
+    {
+      id: "gated",
+      location: { latitude: 31.231, longitude: 121.474 },
+      entrances: [
+        { kind: "entrance", name: "北门入口", latitude: 31.2321, longitude: 121.4741 },
+        { kind: "exit", name: "南门出口", latitude: 31.2301, longitude: 121.4739 }
+      ]
+    },
+    { id: "plain", location: { latitude: 31.228, longitude: 121.47 }, entrances: [] }
+  ]);
+
+  // 未配置 key：不请求，不附路线
+  const disabledFetch = createFakeMatrixFetch(() => { throw new Error("should not be called"); });
+  const disabled = createRouteDistanceService({ key: "", fetch: disabledFetch.fakeFetch, logger: silentLogger });
+  const untouched = await disabled.annotateLots(buildLots(), { destination, origin });
+  assert.strictEqual(disabled.enabled, false);
+  assert.ok(untouched.every((lot) => lot.routes === undefined));
+  assert.strictEqual(disabledFetch.calls.length, 0);
+
+  // 正常：步行按目的地 → 全部出入口（无出入口用中心点）；驾车按当前位置 → 能进车的口
+  const walkingByTarget = {
+    "31.232100,121.474100": { distance: 420, duration: 330 },
+    "31.230100,121.473900": { distance: 0, status: 4 }, // 附近没有路：不能当路线用
+    "31.228000,121.470000": { distance: 610 }
+  };
+  const ok = createFakeMatrixFetch((call) => ({
+    status: 0,
+    message: "Success",
+    result: {
+      rows: [{
+        elements: call.to.map((to) => (call.mode === "walking"
+          ? walkingByTarget[to]
+          : { distance: 3200, duration: 540 }))
+      }]
+    }
+  }));
+  const service = createRouteDistanceService({
+    key: "test-key",
+    secretKey: "test-sk",
+    fetch: ok.fakeFetch,
+    logger: silentLogger
+  });
+  const lots = await service.annotateLots(buildLots(), { destination, origin });
+
+  const walkingCall = ok.calls.find((call) => call.mode === "walking");
+  const drivingCall = ok.calls.find((call) => call.mode === "driving");
+  assert.strictEqual(walkingCall.from, "31.2304,121.4737", "起点保留 4 位小数，便于缓存");
+  assert.deepStrictEqual(walkingCall.to, ["31.232100,121.474100", "31.230100,121.473900", "31.228000,121.470000"]);
+  assert.deepStrictEqual(drivingCall.to, ["31.232100,121.474100", "31.228000,121.470000"], "出口不作为驾车目标");
+  const expectedSig = crypto.createHash("md5")
+    .update(`/ws/distance/v1/matrix?from=${walkingCall.from}&key=test-key&mode=walking&to=${walkingCall.to.join(";")}test-sk`)
+    .digest("hex");
+  assert.strictEqual(walkingCall.sig, expectedSig);
+
+  assert.deepStrictEqual(lots[0].routes.walking, [{ entranceIndex: 0, meters: 420, seconds: 330 }]);
+  assert.deepStrictEqual(lots[0].routes.driving, [{ entranceIndex: 0, meters: 3200, seconds: 540 }]);
+  assert.deepStrictEqual(lots[1].routes.walking, [{ entranceIndex: -1, meters: 610, seconds: null }]);
+
+  // 缓存：同一目的地/位置再查不再计费
+  const callsBefore = ok.calls.length;
+  const cachedLots = await service.annotateLots(buildLots(), { destination, origin });
+  assert.strictEqual(ok.calls.length, callsBefore);
+  assert.deepStrictEqual(cachedLots[0].routes, lots[0].routes);
+
+  // 没有当前位置：只算步行
+  service.clearCache();
+  const walkOnly = createFakeMatrixFetch(() => ({ status: 0, result: { rows: [{ elements: [{ distance: 100 }, { distance: 200 }, { distance: 300 }] }] } }));
+  const walkOnlyService = createRouteDistanceService({ key: "k", fetch: walkOnly.fakeFetch, logger: silentLogger });
+  const walkOnlyLots = await walkOnlyService.annotateLots(buildLots(), { destination });
+  assert.deepStrictEqual(walkOnly.calls.map((call) => call.mode), ["walking"]);
+  assert.strictEqual(walkOnly.calls[0].sig, null, "没配 SK 时不签名");
+  assert.deepStrictEqual(walkOnlyLots[0].routes.driving, []);
+
+  // 一对多最多 200 个终点：超出时分批
+  const manyTargets = Array.from({ length: MAX_TARGETS_PER_REQUEST + 50 }, (_, index) => ({
+    latitude: 31 + index * 0.0001,
+    longitude: 121
+  }));
+  const chunked = createFakeMatrixFetch((call) => ({
+    status: 0,
+    result: { rows: [{ elements: call.to.map(() => ({ distance: 50 })) }] }
+  }));
+  const chunkService = createRouteDistanceService({ key: "k", fetch: chunked.fakeFetch, logger: silentLogger });
+  const chunkResults = await chunkService.getDistances("walking", destination, manyTargets);
+  assert.deepStrictEqual(chunked.calls.map((call) => call.to.length), [MAX_TARGETS_PER_REQUEST, 50]);
+  assert.ok(chunkResults.every((leg) => leg && leg.meters === 50));
+
+  // 配额用完：不附路线，并暂停一段时间不再请求
+  let clock = 1000;
+  const quota = createFakeMatrixFetch(() => ({ status: 121, message: "此key每日调用量已达到上限" }));
+  const quotaService = createRouteDistanceService({ key: "k", fetch: quota.fakeFetch, logger: silentLogger, now: () => clock });
+  const quotaLots = await quotaService.annotateLots(buildLots(), { destination });
+  assert.ok(quotaLots.every((lot) => lot.routes === undefined));
+  await quotaService.annotateLots(buildLots(), { destination });
+  assert.strictEqual(quota.calls.length, 1, "冷却期内不再请求");
+  clock += 11 * 60 * 1000;
+  await quotaService.annotateLots(buildLots(), { destination });
+  assert.strictEqual(quota.calls.length, 2, "冷却结束后恢复请求");
+
+  // 超时：放弃路线，不拖慢列表
+  const slow = createFakeMatrixFetch((call) => new Promise((resolve, reject) => {
+    call.signal.addEventListener("abort", () => {
+      const error = new Error("aborted");
+      error.name = "AbortError";
+      reject(error);
+    });
+  }));
+  const slowService = createRouteDistanceService({ key: "k", fetch: slow.fakeFetch, logger: silentLogger, timeoutMs: 20 });
+  const slowResults = await slowService.getDistances("walking", destination, [destination]);
+  assert.deepStrictEqual(slowResults, [null]);
+}
+
+function testRouteBasedRecommendation() {
+  const { buildCopiedLocationText, buildNavigationActions, MAX_NAVIGATION_ENTRANCES } = require("../utils/location");
+  const { summarizeLotRoutes } = require("../utils/routes");
+  const destination = { latitude: 31.2, longitude: 121.4 };
+  const base = {
+    pricing: { unitPrice: 5, billingUnitMinutes: 60 },
+    confidence: 80,
+    updatedAt: new Date().toISOString()
+  };
+
+  // 隔着河：直线 111 m，实际步行 1.5 km；另一个直线 445 m，步行 480 m
+  const acrossRiver = {
+    ...base, id: "across-river", name: "河对岸停车场",
+    location: { latitude: 31.201, longitude: 121.4 },
+    routes: { provider: "tencent", walking: [{ entranceIndex: -1, meters: 1500, seconds: 1200 }], driving: [] }
+  };
+  const sameSide = {
+    ...base, id: "same-side", name: "同侧停车场",
+    location: { latitude: 31.204, longitude: 121.4 },
+    routes: { provider: "tencent", walking: [{ entranceIndex: -1, meters: 480, seconds: 360 }], driving: [] }
+  };
+  const byDistance = sortRecommendationsByMode(
+    recommendParkingLots({ lots: [acrossRiver, sameSide], durationMinutes: 60, destination, searchRadiusMeters: 3000 }),
+    "distance"
+  );
+  assert.deepStrictEqual(byDistance.map((item) => item.id), ["same-side", "across-river"], "按路线距离排序，而不是直线");
+  const river = byDistance.find((item) => item.id === "across-river");
+  assert.strictEqual(river.distanceMeters, 1500);
+  assert.strictEqual(river.distanceSource, "route");
+  assert.strictEqual(river.walkingMinutes, 20);
+  assert.strictEqual(river.walkSummaryText, "步行 1.5 km · 约20分钟");
+
+  // 没有路线数据：退回直线，并明确标为直线
+  const [fallback] = recommendParkingLots({ lots: [{ ...acrossRiver, routes: undefined }], durationMinutes: 60, destination });
+  assert.strictEqual(fallback.distanceSource, "straight");
+  assert.match(fallback.walkSummaryText, /^直线 111 m/);
+
+  // 搜索范围仍按直线判断：直线 2.9 km、步行 3.5 km 的停车场留在 3 公里结果里，展示步行距离
+  const edgeLot = {
+    ...base, id: "edge", location: { latitude: 31.2261, longitude: 121.4 },
+    routes: { walking: [{ entranceIndex: -1, meters: 3500, seconds: 2700 }], driving: [] }
+  };
+  const [edge] = recommendParkingLots({ lots: [edgeLot], durationMinutes: 60, destination, searchRadiusMeters: 3000 });
+  assert.ok(edge, "直线在范围内的停车场不应被路线距离过滤掉");
+  assert.strictEqual(edge.distanceMeters, 3500);
+
+  // 推荐入口：开到口 + 走到目的地总耗时最短。北门步行近但要绕路开 10 分钟，东门更快
+  const gatedLot = {
+    ...base, id: "gated", name: "大停车场",
+    location: { latitude: 31.201, longitude: 121.401 },
+    entrances: [
+      { kind: "entrance", name: "北门入口", latitude: 31.2002, longitude: 121.4 },
+      { kind: "both", name: "东门", latitude: 31.201, longitude: 121.402 },
+      { kind: "exit", name: "南门出口", latitude: 31.2001, longitude: 121.4001 }
+    ],
+    routes: {
+      provider: "tencent",
+      walking: [
+        { entranceIndex: 0, meters: 60, seconds: 45 },
+        { entranceIndex: 1, meters: 300, seconds: 225 },
+        { entranceIndex: 2, meters: 20, seconds: 15 }
+      ],
+      driving: [
+        { entranceIndex: 0, meters: 5200, seconds: 900 },
+        { entranceIndex: 1, meters: 2100, seconds: 300 }
+      ]
+    }
+  };
+  const summary = summarizeLotRoutes(gatedLot, destination);
+  assert.strictEqual(summary.walking.meters, 20, "步行距离取最近的口（出口也能走人）");
+  assert.strictEqual(summary.recommendedEntrance.label, "东门");
+  assert.strictEqual(summary.driving.meters, 2100, "驾车距离对应推荐的入口");
+  const [gated] = recommendParkingLots({ lots: [gatedLot], durationMinutes: 60, destination });
+  assert.strictEqual(gated.routeHintText, "驾车 2.1 km · 5分钟 · 建议从东门进");
+  assert.deepStrictEqual(
+    buildNavigationActions(gatedLot, { destination }).map((item) => item.label),
+    ["导航到东门（推荐）", "导航到北门入口", "复制坐标"]
+  );
+  const { buildEntranceMarkers } = require("../utils/entrances");
+  const gateMarkers = buildEntranceMarkers(gatedLot, 1000, { recommendedIndex: gated.recommendedEntranceIndex });
+  assert.strictEqual(gated.recommendedEntranceIndex, 1);
+  assert.strictEqual(gateMarkers[1].callout.content, "荐·出入·东门");
+  assert.strictEqual(gateMarkers[0].callout.content, "入·北门入口");
+
+  // 没有驾车数据时只比步行：北门更近
+  const walkOnlyLot = { ...gatedLot, routes: { walking: gatedLot.routes.walking, driving: [] } };
+  assert.strictEqual(buildNavigationActions(walkOnlyLot, { destination })[0].label, "导航到北门入口（推荐）");
+
+  // 微信 showActionSheet 最多 6 项：出入口再多也只列 5 个 + 复制坐标
+  const manyGates = {
+    ...base, name: "超大停车场", location: { latitude: 31.2, longitude: 121.4 },
+    entrances: Array.from({ length: 8 }, (_, index) => ({ kind: "entrance", latitude: 31.2 + index * 0.0005, longitude: 121.4 }))
+  };
+  const manyActions = buildNavigationActions(manyGates, { destination });
+  assert.strictEqual(MAX_NAVIGATION_ENTRANCES, 5);
+  assert.strictEqual(manyActions.length, 6);
+  assert.strictEqual(manyActions[5].label, "复制坐标");
+
+  // 复制坐标带上能进车的口
+  const copied = buildCopiedLocationText({ ...gatedLot, address: "某路 1 号" });
+  assert.match(copied, /停车场坐标：31\.201,121\.401/);
+  assert.match(copied, /北门入口：31\.2002,121\.4/);
+  assert.match(copied, /东门：31\.201,121\.402/);
+  assert.doesNotMatch(copied, /南门出口/);
+}
+
+async function testEntrancesMustBeNearLot() {
+  const { findFarEntrances } = require("../utils/entrances");
+  const center = { latitude: 31.2, longitude: 121.4 };
+  assert.deepStrictEqual(findFarEntrances(center, [{ latitude: 31.205, longitude: 121.4 }]), []);
+  const far = findFarEntrances(center, [
+    { kind: "entrance", latitude: 31.205, longitude: 121.4 },
+    { kind: "exit", name: "错的口", latitude: 31.23, longitude: 121.4 }
+  ]);
+  assert.deepStrictEqual(far.map((item) => item.label), ["错的口"]);
+  assert.ok(far[0].distanceMeters > 3000);
+
+  const fake = createFakeSupabase({
+    users: [{ openid: "owner" }],
+    parking_lots: [
+      { id: "lot-1", name: "A", latitude: 31.2, longitude: 121.4, owner_openid: "owner", pricing: {},
+        entrances: [{ kind: "entrance", latitude: 31.201, longitude: 121.4 }], open_reports: 0 }
+    ],
+    votes: [],
+    lot_reports: []
+  });
+  db.resetSupabaseForTests(fake.client);
+  try {
+    await assert.rejects(
+      db.createParkingLot({ id: "far", name: "B", latitude: 31.2, longitude: 121.4, owner_openid: "owner", pricing: {},
+        entrances: [{ kind: "entrance", latitude: 31.25, longitude: 121.4 }] }),
+      (error) => error.code === "ENTRANCE_TOO_FAR"
+    );
+    assert.ok(!fake.tables.parking_lots.some((row) => row.id === "far"));
+
+    // 只挪中心点、不改出入口：原来的口离新位置太远也要拦下
+    await assert.rejects(
+      db.updateParkingLot("lot-1", "owner", { latitude: 31.3, longitude: 121.4 }),
+      (error) => error.code === "ENTRANCE_TOO_FAR"
+    );
+    assert.strictEqual(fake.tables.parking_lots[0].latitude, 31.2);
+
+    const moved = await db.updateParkingLot("lot-1", "owner", {
+      latitude: 31.3,
+      longitude: 121.4,
+      entrances: [{ kind: "entrance", latitude: 31.3005, longitude: 121.4 }]
+    });
+    assert.strictEqual(moved.location.latitude, 31.3);
+  } finally {
+    db.resetSupabaseForTests();
+  }
+
+  const addJs = readProjectFile("pages/add/add.js");
+  assert.match(addJs, /findFarEntrances\(center, form\.entrances\)/);
+  assert.match(addJs, /confirmEntranceNearCenter\(this\.data\.form, picked\)/);
+}
+
+async function testParkingLotListAttachesRouteDistances() {
+  const { createAppServer, setRouteDistanceServiceForTests } = require("../server/index");
+  const fake = createFakeSupabase({
+    parking_lots: [{ id: "lot-1", name: "A", latitude: 31.2, longitude: 121.4, pricing: {}, entrances: [] }]
+  });
+  fake.client.rpc = async () => ({ data: fake.tables.parking_lots.map((row) => ({ ...row })), error: null });
+  const contexts = [];
+  setRouteDistanceServiceForTests({
+    async annotateLots(lots, context) {
+      contexts.push(context);
+      lots.forEach((lot) => {
+        lot.routes = { provider: "tencent", walking: [{ entranceIndex: -1, meters: 777, seconds: 600 }], driving: [] };
+      });
+      return lots;
+    }
+  });
+  db.resetSupabaseForTests(fake.client);
+  try {
+    const response = await requestNodeServer(createAppServer(), {
+      path: "/api/parking-lots?latitude=31.2&longitude=121.4&radius=3000&from_latitude=31.1&from_longitude=121.3",
+      method: "GET"
+    });
+    assert.strictEqual(response.statusCode, 200);
+    assert.strictEqual(response.data.data[0].routes.walking[0].meters, 777);
+    assert.deepStrictEqual(contexts[0], {
+      destination: { latitude: 31.2, longitude: 121.4 },
+      origin: { latitude: 31.1, longitude: 121.3 }
+    });
+
+    const badOrigin = await requestNodeServer(createAppServer(), {
+      path: "/api/parking-lots?latitude=31.2&longitude=121.4&from_latitude=abc&from_longitude=121.3",
+      method: "GET"
+    });
+    assert.strictEqual(badOrigin.statusCode, 200);
+    assert.strictEqual(contexts[1].origin, null, "无效的当前位置不参与驾车路线");
+  } finally {
+    setRouteDistanceServiceForTests(null);
+    db.resetSupabaseForTests();
+  }
+
+  // 小程序端把当前位置传给接口
+  installWxStorageMock();
+  const requested = [];
+  const originalRequest = global.wx.request;
+  global.wx.request = (options) => {
+    requested.push(options.url);
+    options.success({ statusCode: 200, data: { data: [] } });
+  };
+  try {
+    await api.getParkingLots(31.2, 121.4, 3000, { origin: { latitude: 31.1, longitude: 121.3 } });
+    await api.getParkingLotDetail("lot-1", {
+      destination: { latitude: 31.2, longitude: 121.4 },
+      origin: { latitude: 31.1, longitude: 121.3 }
+    }).catch(() => null);
+  } finally {
+    global.wx.request = originalRequest;
+  }
+  assert.match(requested[0], /\/api\/parking-lots\?latitude=31\.2&longitude=121\.4&from_latitude=31\.1&from_longitude=121\.3&radius=3000$/);
+  assert.match(requested[1], /\/api\/parking-lots\/lot-1\?latitude=31\.2&longitude=121\.4&from_latitude=31\.1&from_longitude=121\.3$/);
+
+  const indexWxml = readProjectFile("pages/index/index.wxml");
+  const detailWxml = readProjectFile("pages/detail/detail.wxml");
+  assert.match(indexWxml, /item\.walkSummaryText/);
+  assert.doesNotMatch(indexWxml, /距目的地 \{\{item\.distanceText\}\}/);
+  assert.match(detailWxml, /detail\.distanceSource === 'route'/);
+  assert.match(detailWxml, /class="entrance-badge"/);
+}
+
 async function testSenseNovaClient() {
   const calls = [];
   const originalFetch = global.fetch;
@@ -1331,6 +1697,10 @@ async function run() {
   testReportedLotsAreTaggedAndRankedLower();
   await testExpiredTokenClearsLoginState();
   await testParkingLotEntrances();
+  await testRouteDistanceService();
+  testRouteBasedRecommendation();
+  await testEntrancesMustBeNearLot();
+  await testParkingLotListAttachesRouteDistances();
   console.log("all tests passed");
 }
 

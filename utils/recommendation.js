@@ -1,5 +1,12 @@
 const { getAccessPoints } = require("./entrances");
 const {
+  ROUTE_SOURCE,
+  STRAIGHT_SOURCE,
+  formatDrivingText,
+  minutesFromSeconds,
+  summarizeLotRoutes
+} = require("./routes");
+const {
   calculateParkingFee,
   calculateParkingFeeForVehicle,
   describePricing,
@@ -104,12 +111,29 @@ function isWithinSearchRadius(distanceMeters, radiusMeters) {
   return Number.isFinite(distance) && distance <= radius;
 }
 
-// 到目的地的距离取「中心点和所有出入口」里最近的那个：大停车场的中心点可能离实际出口很远。
-function nearestAccessDistance(destination, lot) {
+// 搜索范围判断用：中心点或任一出入口到目的地的直线距离（与服务端 nearby_parking_lots 一致）。
+// 只决定「在不在搜索范围里」，不用于展示和排序。
+function nearestStraightDistance(destination, lot) {
   return getAccessPoints(lot).reduce((best, point) => {
     const distance = calculateDistanceMeters(destination, point);
     return distance != null && (best == null || distance < best) ? distance : best;
   }, null);
+}
+
+function estimateRouteWalkingMinutes(seconds, extraMinutes) {
+  const penalty = Number.isFinite(Number(extraMinutes)) ? Number(extraMinutes) : 0;
+  return Math.max(1, Math.ceil(Number(seconds) / 60 + penalty));
+}
+
+// 卡片上的距离说明：路线数据写「步行」，兜底的直线距离明确写「直线」，不冒充步行距离。
+function buildWalkSummaryText(distanceMeters, distanceSource, walkingMinutes) {
+  if (distanceMeters === null || distanceMeters === undefined || !Number.isFinite(Number(distanceMeters))) {
+    return "距离待定位";
+  }
+  const distanceText = formatDistance(distanceMeters);
+  return distanceSource === ROUTE_SOURCE
+    ? `步行 ${distanceText} · 约${walkingMinutes}分钟`
+    : `直线 ${distanceText} · 步行约${walkingMinutes}分钟`;
 }
 
 function recommendParkingLots(options) {
@@ -124,9 +148,19 @@ function recommendParkingLots(options) {
     : 0.8;
 
   const priced = lots.map((lot) => {
-    const measuredDistance = nearestAccessDistance(destination, lot);
-    const distanceMeters = measuredDistance == null ? lot.distanceHintMeters : measuredDistance;
-    const walkingMinutes = estimateWalkingMinutes(distanceMeters, lot.access && lot.access.walkingPenaltyMinutes);
+    const straightDistance = nearestStraightDistance(destination, lot);
+    const radiusDistance = straightDistance == null ? lot.distanceHintMeters : straightDistance;
+    // 展示、排序用路线距离：目的地 ↔ 出入口的步行路线；路线缺失时才退回直线，并标明「直线」。
+    const routeSummary = summarizeLotRoutes(lot, destination);
+    const walking = routeSummary.walking;
+    const distanceMeters = walking ? walking.meters : lot.distanceHintMeters;
+    const distanceSource = walking ? walking.source : STRAIGHT_SOURCE;
+    const walkingPenalty = lot.access && lot.access.walkingPenaltyMinutes;
+    const walkingMinutes = walking && walking.source === ROUTE_SOURCE
+      ? estimateRouteWalkingMinutes(walking.seconds, walkingPenalty)
+      : estimateWalkingMinutes(distanceMeters, walkingPenalty);
+    const driving = routeSummary.driving;
+    const recommendedEntrance = routeSummary.recommendedEntrance;
     const priceKnown = isPricingKnown(lot.pricing, vehicleType);
     const fee = !priceKnown
       ? null
@@ -147,14 +181,27 @@ function recommendParkingLots(options) {
       durationText: formatDuration(durationMinutes),
       distanceMeters,
       distanceText: formatDistance(distanceMeters),
+      distanceSource,
+      distanceSourceText: distanceSource === ROUTE_SOURCE ? "步行" : "直线",
       walkingMinutes,
+      walkSummaryText: buildWalkSummaryText(distanceMeters, distanceSource, walkingMinutes),
+      drivingMeters: driving ? driving.meters : null,
+      drivingMinutes: driving && driving.seconds != null ? minutesFromSeconds(driving.seconds) : null,
+      drivingText: formatDrivingText(driving),
+      recommendedEntranceIndex: recommendedEntrance ? recommendedEntrance.index : null,
+      recommendedEntranceLabel: recommendedEntrance ? recommendedEntrance.label : "",
+      routeHintText: [
+        formatDrivingText(driving),
+        recommendedEntrance ? `建议从${recommendedEntrance.label}进` : ""
+      ].filter(Boolean).join(" · "),
       pricingText: vehicleType
         ? describePricingForVehicle(lot.pricing, vehicleType)
         : describePricing(lot.pricing),
-      measuredDistance: measuredDistance != null,
+      measuredDistance: walking != null,
+      radiusDistanceMeters: radiusDistance,
       score: Math.round(score * 10) / 10
     };
-  }).filter((item) => isWithinSearchRadius(item.distanceMeters, searchRadiusMeters));
+  }).filter((item) => isWithinSearchRadius(item.radiusDistanceMeters, searchRadiusMeters));
 
   const cheapestFee = priced.reduce((min, item) => (item.priceKnown ? Math.min(min, item.fee) : min), Infinity);
   const sorted = priced
