@@ -425,7 +425,7 @@ async function handleGetParkingLot(req, res, params, openid) {
 async function handleCreateParkingLot(req, res, openid) {
   const body = await readJsonBody(req);
   const { name, address, latitude, longitude, entrance_tip, availability,
-    walk_extra_minutes, pricing, evidence_photos, parking_type } = body;
+    walk_extra_minutes, pricing, evidence_photos, parking_type, entrances } = body;
 
   if (!name || latitude == null || longitude == null) {
     return sendError(res, 400, "name, latitude, longitude are required", "MISSING_FIELDS");
@@ -446,6 +446,7 @@ async function handleCreateParkingLot(req, res, openid) {
     walk_extra_minutes: walk_extra_minutes || 0,
     pricing: pricing || {},
     evidence_photos: evidence_photos || [],
+    entrances: entrances || [],
     owner_openid: openid,
     owner_nickname: user.nickname || "",
     owner_avatar: user.avatar_url || "",

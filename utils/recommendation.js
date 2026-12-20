@@ -1,3 +1,4 @@
+const { getAccessPoints } = require("./entrances");
 const {
   calculateParkingFee,
   calculateParkingFeeForVehicle,
@@ -103,6 +104,14 @@ function isWithinSearchRadius(distanceMeters, radiusMeters) {
   return Number.isFinite(distance) && distance <= radius;
 }
 
+// 到目的地的距离取「中心点和所有出入口」里最近的那个：大停车场的中心点可能离实际出口很远。
+function nearestAccessDistance(destination, lot) {
+  return getAccessPoints(lot).reduce((best, point) => {
+    const distance = calculateDistanceMeters(destination, point);
+    return distance != null && (best == null || distance < best) ? distance : best;
+  }, null);
+}
+
 function recommendParkingLots(options) {
   const lots = Array.isArray(options.lots) ? options.lots : [];
   const durationMinutes = Math.max(1, Number(options.durationMinutes) || 60);
@@ -115,8 +124,7 @@ function recommendParkingLots(options) {
     : 0.8;
 
   const priced = lots.map((lot) => {
-    const targetLocation = lot.location || {};
-    const measuredDistance = calculateDistanceMeters(destination, targetLocation);
+    const measuredDistance = nearestAccessDistance(destination, lot);
     const distanceMeters = measuredDistance == null ? lot.distanceHintMeters : measuredDistance;
     const walkingMinutes = estimateWalkingMinutes(distanceMeters, lot.access && lot.access.walkingPenaltyMinutes);
     const priceKnown = isPricingKnown(lot.pricing, vehicleType);

@@ -45,8 +45,38 @@
     </view>
 
     <view class="section">
-      <text class="section-title">怎么进</text>
-      <text class="body-text">{{lot.access.entrance || '暂无入口说明'}}</text>
+      <view class="section-heading-row">
+        <text class="section-title">怎么进</text>
+        <text wx:if="{{entranceList.length}}" class="section-side">{{entranceList.length}} 个出入口</text>
+      </view>
+      <map
+        wx:if="{{entranceList.length}}"
+        class="entrance-map"
+        latitude="{{lot.location.latitude}}"
+        longitude="{{lot.location.longitude}}"
+        scale="17"
+        markers="{{entranceMarkers}}"
+        include-points="{{entrancePoints}}"
+        bindmarkertap="onEntranceMarkerTap"
+        bindcallouttap="onEntranceMarkerTap"
+      ></map>
+      <view
+        wx:for="{{entranceList}}"
+        wx:key="index"
+        class="entrance-row"
+        data-index="{{item.index}}"
+        bindtap="navigateToEntrance"
+        hover-class="is-pressed"
+      >
+        <text class="entrance-kind is-{{item.kind}}">{{item.kindLabel}}</text>
+        <view class="entrance-copy">
+          <text class="entrance-name">{{item.label}}</text>
+          <text wx:if="{{item.note}}" class="entrance-note">{{item.note}}</text>
+        </view>
+        <text class="entrance-go">导航 ›</text>
+      </view>
+      <text wx:if="{{lot.access.entrance && lot.access.entrance !== '入口待补充'}}" class="body-text">{{lot.access.entrance}}</text>
+      <text wx:elif="{{!entranceList.length}}" class="body-hint">暂无出入口信息，导航会带你到停车场位置。</text>
     </view>
 
     <view class="section">

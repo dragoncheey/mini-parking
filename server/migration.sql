@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS parking_lots (
   source TEXT DEFAULT 'user',
   parking_type TEXT NOT NULL DEFAULT 'unknown' CHECK (parking_type IN ('unknown','offstreet','street')),
   open_reports INTEGER NOT NULL DEFAULT 0,
+  entrances JSONB NOT NULL DEFAULT '[]'::jsonb CONSTRAINT parking_lots_entrances_is_array CHECK (jsonb_typeof(entrances) = 'array'),  -- 出入口 [{kind, name, latitude, longitude, note}]
   upvotes INTEGER DEFAULT 0,
   downvotes INTEGER DEFAULT 0,
   credibility DOUBLE PRECISION DEFAULT 60,
@@ -52,7 +53,7 @@ CREATE TABLE IF NOT EXISTS lot_reports (
   id BIGSERIAL PRIMARY KEY,
   lot_id TEXT NOT NULL REFERENCES parking_lots(id) ON DELETE CASCADE,
   user_openid TEXT NOT NULL REFERENCES users(openid),
-  type TEXT NOT NULL CHECK (type IN ('price_wrong', 'closed', 'location_wrong', 'other')),
+  type TEXT NOT NULL CONSTRAINT lot_reports_type_check CHECK (type IN ('price_wrong', 'closed', 'location_wrong', 'entrance_wrong', 'other')),
   note TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   resolved_at TIMESTAMPTZ
@@ -68,18 +69,32 @@ CREATE TABLE IF NOT EXISTS vehicles (
   UNIQUE(user_openid, plate)
 );
 
--- 地理位置查询函数（根据经纬度和半径筛选）
+-- 地理位置查询函数（中心点或任意出入口在半径内）
+-- 两点距离（米）。acos 的参数夹在 [-1, 1]，避免同一个点因浮点误差报错。
+CREATE OR REPLACE FUNCTION parking_distance_m(
+  lat1 DOUBLE PRECISION, lng1 DOUBLE PRECISION,
+  lat2 DOUBLE PRECISION, lng2 DOUBLE PRECISION
+) RETURNS DOUBLE PRECISION AS $$
+  SELECT 6371000 * acos(LEAST(1, GREATEST(-1,
+    cos(radians(lat1)) * cos(radians(lat2)) *
+    cos(radians(lng2) - radians(lng1)) +
+    sin(radians(lat1)) * sin(radians(lat2))
+  )));
+$$ LANGUAGE sql IMMUTABLE;
+
+-- 附近停车场：中心点或任意一个出入口在半径内都算。
 CREATE OR REPLACE FUNCTION nearby_parking_lots(lat DOUBLE PRECISION, lng DOUBLE PRECISION, radius_meters DOUBLE PRECISION)
 RETURNS SETOF parking_lots AS $$
-  SELECT *
-  FROM parking_lots
-  WHERE (
-    6371000 * acos(
-      cos(radians(lat)) * cos(radians(latitude)) *
-      cos(radians(longitude) - radians(lng)) +
-      sin(radians(lat)) * sin(radians(latitude))
-    )
-  ) <= radius_meters;
+  SELECT p.*
+  FROM parking_lots p
+  WHERE parking_distance_m(lat, lng, p.latitude, p.longitude) <= radius_meters
+     OR EXISTS (
+       SELECT 1
+       FROM jsonb_array_elements(p.entrances) AS e
+       WHERE (e->>'latitude') IS NOT NULL
+         AND (e->>'longitude') IS NOT NULL
+         AND parking_distance_m(lat, lng, (e->>'latitude')::double precision, (e->>'longitude')::double precision) <= radius_meters
+     );
 $$ LANGUAGE sql STABLE;
 
 -- 索引

@@ -67,6 +67,8 @@ npm run dev:api
 
 数据库表结构在 `server/migration.sql`，执行后可用 `node server/seed.js` 导入示例停车场。
 
+已有数据库升级时，按日期顺序执行 `server/migrations/` 下的增量脚本（可重复执行），**先执行迁移再部署后端**。
+
 没有配置模型环境变量时，服务会使用 mock 识别，方便先测试端到端流程。要启用模型识别，在 `.env` 中设置：
 
 ```bash
@@ -104,6 +106,7 @@ Tencent CloudBase is no longer part of the production runtime.
 - `pricing.pricingByVehicle.new_energy` / `pricing.pricingByVehicle.fuel`：按车型覆盖默认收费规则；未填写的字段会继承默认规则。
 - `availability`：`high`、`medium`、`low`、`unknown`。历史字段，新分享不再填写，也不参与推荐。
 - `parking_type`：`offstreet`（停车场/车库）、`street`（路边停车位）、`unknown`（老数据，按名称推测）。
+- `entrances`：出入口列表 `[{kind, name, latitude, longitude, note}]`，`kind` 为 `entrance`/`exit`/`both`。停车场自身坐标是中心点；搜索时中心点或任一出入口在半径内即命中，距离取最近的点，导航可选具体出入口（出口不作为导航目标）。共用逻辑在 `utils/entrances.js`。
 - `evidence.photos`：拍照/上传的收费牌或入口证据。
 - `evidence.recognitionStatus`：识别/复核状态。
 - `evidence.recognitionWarnings`：模型或 mock 识别给出的复核提示。

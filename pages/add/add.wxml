@@ -96,6 +96,23 @@
         <text class="field-label">怎么进 <text class="field-optional">选填</text></text>
         <input class="field-input" value="{{form.entrance}}" data-key="entrance" bindinput="onInput" placeholder="例如：商场东门旁下坡入口" />
       </view>
+
+      <view class="field">
+        <text class="field-label">出入口位置 <text class="field-optional">选填，最多 {{maxEntrances}} 个</text></text>
+        <text class="step-hint">大停车场常有多个口。标出来后，别人导航能直接开到口上。</text>
+        <view wx:for="{{form.entrances}}" wx:key="index" class="ladder-row entrance-edit-row">
+          <view class="ladder-row-head">
+            <view class="entrance-kind-chip is-{{item.kind}}" data-index="{{index}}" bindtap="changeEntranceKind">{{entranceKindLabels[item.kind]}} ▾</view>
+            <view class="entrance-row-actions">
+              <text class="text-link" data-index="{{index}}" bindtap="relocateEntrance">改位置</text>
+              <text class="ladder-remove" data-index="{{index}}" bindtap="removeEntrance">删除</text>
+            </view>
+          </view>
+          <input class="field-input" value="{{item.name}}" data-index="{{index}}" data-key="name" bindinput="onEntranceInput" maxlength="20" placeholder="名称，例如：北门入口、地库B2入口" />
+          <input class="field-input entrance-note-input" value="{{item.note}}" data-index="{{index}}" data-key="note" bindinput="onEntranceInput" maxlength="40" placeholder="补充说明（选填），例如：限高2.1米" />
+        </view>
+        <view wx:if="{{maxEntrances > form.entrances.length}}" class="add-ladder-button" bindtap="addEntrance">＋ 在地图上标一个出入口</view>
+      </view>
     </view>
 
     <!-- 3 收费 -->

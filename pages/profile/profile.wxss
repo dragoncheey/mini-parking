@@ -81,6 +81,7 @@
 }
 
 .profile-name {
+  display: block;
   margin-top: 7rpx;
   overflow: hidden;
   font-size: 38rpx;

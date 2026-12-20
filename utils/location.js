@@ -1,3 +1,4 @@
+const { entranceLabel, getDrivableEntrances, normalizeEntrances } = require("./entrances");
 const EARTH_RADIUS_METERS = 6371000;
 
 function toRadians(degrees) {
@@ -136,12 +137,23 @@ function openParkingLocation(lot) {
 }
 
 function buildNavigationActions(lot) {
-  const actions = [{
-    label: "微信位置页",
+  // 有能进车的出入口时，每个口一项，直接导航到口上；否则导航到停车场中心点。
+  const entrances = getDrivableEntrances(lot);
+  const actions = entrances.map((entrance) => ({
+    label: `导航到${entrance.label}`,
     run() {
-      openLocationFallback(lot);
+      openLocationFallback(lot, entrance);
     }
-  }];
+  }));
+
+  if (!actions.length) {
+    actions.push({
+      label: "微信位置页",
+      run() {
+        openLocationFallback(lot);
+      }
+    });
+  }
 
   actions.push({
     label: "复制坐标",
@@ -153,17 +165,28 @@ function buildNavigationActions(lot) {
   return actions;
 }
 
-function openLocationFallback(lot) {
+function openLocationFallback(lot, entrance) {
+  const target = entrance || lot.location;
   wx.openLocation({
-    latitude: Number(lot.location.latitude),
-    longitude: Number(lot.location.longitude),
-    name: lot.name,
-    address: lot.address,
+    latitude: Number(target.latitude),
+    longitude: Number(target.longitude),
+    name: entrance ? `${lot.name} · ${entrance.label}` : lot.name,
+    address: [entrance && entrance.note, lot.address].filter(Boolean).join(" · "),
     scale: 18,
     fail() {
       copyParkingLocation(lot, "已复制位置");
     }
   });
+}
+
+// 导航到某个出入口（index 是它在 lot.entrances 里的位置）。
+function openEntranceLocation(lot, index) {
+  const entrance = normalizeEntrances(lot && lot.entrances)[index];
+  if (!entrance) {
+    openParkingLocation(lot);
+    return;
+  }
+  openLocationFallback(lot, { ...entrance, label: entranceLabel(entrance, index) });
 }
 
 function copyParkingLocation(lot, title) {
@@ -191,6 +214,7 @@ module.exports = {
   estimateWalkingMinutes,
   formatDistance,
   isValidCoordinate,
+  openEntranceLocation,
   openParkingLocation,
   requestCurrentLocation
 };

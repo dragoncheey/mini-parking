@@ -535,3 +535,31 @@
   font-size: 30rpx;
   font-weight: 700;
 }
+
+/* 出入口 */
+.entrance-edit-row .field-input {
+  margin-top: 14rpx;
+}
+
+.entrance-kind-chip {
+  padding: 8rpx 18rpx;
+  border-radius: 10rpx;
+  color: #ffffff;
+  background: #2f6fb2;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.entrance-kind-chip.is-exit {
+  background: #9b4e34;
+}
+
+.entrance-row-actions {
+  display: flex;
+  align-items: center;
+}
+
+.entrance-row-actions .text-link {
+  margin-right: 28rpx;
+  font-size: 24rpx;
+}

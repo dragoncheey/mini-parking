@@ -10,7 +10,8 @@ const {
   asyncGetCurrentVehicle
 } = require("../../utils/storage");
 const { formatDuration } = require("../../utils/pricing");
-const { openParkingLocation, requestCurrentLocation } = require("../../utils/location");
+const { openEntranceLocation, openParkingLocation, requestCurrentLocation } = require("../../utils/location");
+const { buildEntranceMarkers } = require("../../utils/entrances");
 
 const app = getApp();
 const DESTINATION_KEY = "parkingDestination";
@@ -156,6 +157,7 @@ function priceBubbleText(lot) {
 
 const MAX_MAP_LOTS = 12;
 const DESTINATION_MARKER_ID = 1;
+const ENTRANCE_MARKER_START_ID = 1000;
 
 Page({
   data: {
@@ -438,7 +440,19 @@ Page({
       });
     });
 
+    // 选中的停车场显示出入口；点出入口直接导航过去。
+    const entranceTargets = {};
+    const selectedLot = selectedLotId && recommendations.find((lot) => lot.id === selectedLotId);
+    if (selectedLot) {
+      buildEntranceMarkers(selectedLot, ENTRANCE_MARKER_START_ID).forEach((marker) => {
+        entranceTargets[marker.id] = { lot: selectedLot, index: marker.entranceIndex };
+        delete marker.entranceIndex;
+        markers.push(marker);
+      });
+    }
+
     this.markerLotIds = markerLotIds;
+    this.markerEntrances = entranceTargets;
     return markers;
   },
 
@@ -473,6 +487,11 @@ Page({
   },
 
   onMarkerTap(event) {
+    const entranceTarget = this.markerEntrances && this.markerEntrances[event.detail.markerId];
+    if (entranceTarget) {
+      openEntranceLocation(entranceTarget.lot, entranceTarget.index);
+      return;
+    }
     const lotId = this.markerLotIds[event.detail.markerId];
     if (!lotId) return;
     if (lotId === this.data.selectedLotId) {

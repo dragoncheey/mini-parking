@@ -12,6 +12,46 @@ const CURRENT_USER_KEY = "parkingCurrentUser";
 const EVIDENCE_IMAGE_QUALITY = 70;
 const { calculateParkingFee, formatMoney } = require("../../utils/pricing");
 const { requestCurrentLocation } = require("../../utils/location");
+const {
+  ENTRANCE_KINDS,
+  ENTRANCE_KIND_LABELS,
+  MAX_ENTRANCES,
+  normalizeEntrances
+} = require("../../utils/entrances");
+
+function editableEntrances(value) {
+  return normalizeEntrances(value).map((entrance) => ({ ...entrance }));
+}
+
+function pickEntranceKind() {
+  return new Promise((resolve) => {
+    wx.showActionSheet({
+      itemList: ENTRANCE_KINDS.map((kind) => ENTRANCE_KIND_LABELS[kind]),
+      success: (res) => resolve(ENTRANCE_KINDS[res.tapIndex] || null),
+      fail: () => resolve(null)
+    });
+  });
+}
+
+function chooseLocationNear(center) {
+  const options = {};
+  if (center && center.latitude && center.longitude) {
+    options.latitude = Number(center.latitude);
+    options.longitude = Number(center.longitude);
+  }
+  return new Promise((resolve) => {
+    wx.chooseLocation({
+      ...options,
+      success: resolve,
+      fail: (error) => {
+        if (!(error && error.errMsg && error.errMsg.indexOf("cancel") >= 0)) {
+          wx.showToast({ title: "打开地图失败", icon: "none" });
+        }
+        resolve(null);
+      }
+    });
+  });
+}
 const PREVIEW_DURATIONS = [
   { minutes: 60, label: "1小时" },
   { minutes: 120, label: "2小时" },
@@ -157,6 +197,7 @@ function buildEmptyForm() {
   return {
     name: "", address: "", entrance: "",
     latitude: "", longitude: "",
+    entrances: [],
     chargeType: "hourly",
     parkingType: "",
     freeMinutes: "", billingUnitMinutes: "60", unitPrice: "", maxDailyPrice: "", minCharge: "", notes: "",
@@ -181,6 +222,7 @@ function formFromLot(lot) {
     name: textValue(lot.name),
     address: textValue(lot.address),
     entrance: textValue(access.entrance),
+    entrances: editableEntrances(lot.entrances),
     latitude: textValue(location.latitude),
     longitude: textValue(location.longitude),
     parkingType: lot.parkingType && lot.parkingType !== "unknown" ? lot.parkingType : "",
@@ -211,6 +253,8 @@ Page({
   data: {
     availabilityOptions,
     parkingTypeOptions,
+    entranceKindLabels: ENTRANCE_KIND_LABELS,
+    maxEntrances: MAX_ENTRANCES,
     availabilityIndex: 3,
     availabilityLabel: availabilityOptions[3].label,
     chargeTypeOptions,
@@ -811,6 +855,56 @@ Page({
     }
   },
 
+  async addEntrance() {
+    const entrances = this.data.form.entrances || [];
+    if (entrances.length >= MAX_ENTRANCES) return;
+    const picked = await chooseLocationNear(this.data.form);
+    if (!picked) return;
+    const kind = await pickEntranceKind();
+    if (!kind) return;
+    this.setData({
+      "form.entrances": entrances.concat({
+        kind,
+        name: "",
+        latitude: picked.latitude,
+        longitude: picked.longitude,
+        note: ""
+      })
+    });
+  },
+
+  async relocateEntrance(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    const entrance = (this.data.form.entrances || [])[index];
+    if (!entrance) return;
+    const picked = await chooseLocationNear(entrance);
+    if (!picked) return;
+    this.setData({
+      [`form.entrances[${index}].latitude`]: picked.latitude,
+      [`form.entrances[${index}].longitude`]: picked.longitude
+    });
+  },
+
+  async changeEntranceKind(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    if (!(this.data.form.entrances || [])[index]) return;
+    const kind = await pickEntranceKind();
+    if (!kind) return;
+    this.setData({ [`form.entrances[${index}].kind`]: kind });
+  },
+
+  onEntranceInput(event) {
+    const { index, key } = event.currentTarget.dataset;
+    if (key !== "name" && key !== "note") return;
+    this.setData({ [`form.entrances[${Number(index)}].${key}`]: event.detail.value });
+  },
+
+  removeEntrance(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    const entrances = (this.data.form.entrances || []).filter((item, itemIndex) => itemIndex !== index);
+    this.setData({ "form.entrances": entrances });
+  },
+
   validate(form) {
     if (!form.name.trim()) return "请填写停车场名称";
     if (!form.address.trim()) return "请填写地址";
@@ -913,6 +1007,7 @@ Page({
       latitude: numberFromForm(form.latitude, 0),
       longitude: numberFromForm(form.longitude, 0),
       entrance_tip: form.entrance.trim() || "",
+      entrances: normalizeEntrances(form.entrances),
       availability,
       parking_type: form.parkingType || "unknown",
       walk_extra_minutes: numberFromForm(form.walkingPenaltyMinutes, 0),

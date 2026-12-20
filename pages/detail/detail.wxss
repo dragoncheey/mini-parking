@@ -374,3 +374,70 @@ button.bar-share {
   font-size: 25rpx;
   color: #1a7f64;
 }
+
+/* 出入口 */
+.entrance-map {
+  width: 100%;
+  height: 320rpx;
+  margin: 8rpx 0 12rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+}
+
+.entrance-row {
+  display: flex;
+  align-items: center;
+  padding: 18rpx 0;
+  border-bottom: 1rpx solid #edf1ef;
+}
+
+.entrance-row:last-of-type {
+  border-bottom: 0;
+}
+
+.entrance-kind {
+  flex: 0 0 auto;
+  min-width: 76rpx;
+  padding: 6rpx 12rpx;
+  margin-right: 18rpx;
+  border-radius: 10rpx;
+  color: #ffffff;
+  background: #2f6fb2;
+  font-size: 21rpx;
+  font-weight: 700;
+  text-align: center;
+}
+
+.entrance-kind.is-exit {
+  background: #9b4e34;
+}
+
+.entrance-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.entrance-name {
+  color: #17201e;
+  font-size: 27rpx;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.entrance-note {
+  margin-top: 4rpx;
+  color: #74807c;
+  font-size: 23rpx;
+}
+
+.entrance-go {
+  flex: 0 0 auto;
+  margin-left: 12rpx;
+  color: #1a7f64;
+  font-size: 24rpx;
+  font-weight: 700;
+}

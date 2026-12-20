@@ -10,7 +10,8 @@ const {
 const REPORT_OPTIONS = [
   { type: "price_wrong", label: "收费变了" },
   { type: "closed", label: "停车场关了/不对外" },
-  { type: "location_wrong", label: "位置或入口不对" },
+  { type: "location_wrong", label: "位置不对" },
+  { type: "entrance_wrong", label: "出入口不对" },
   { type: "other", label: "其他问题" }
 ];
 
@@ -21,7 +22,54 @@ function buildReportSummaryText(byType) {
     .join("、");
 }
 const { recommendParkingLots } = require("../../utils/recommendation");
-const { openParkingLocation } = require("../../utils/location");
+const { openEntranceLocation, openParkingLocation } = require("../../utils/location");
+const {
+  ENTRANCE_KIND_LABELS,
+  buildEntranceMarkers,
+  entranceLabel,
+  normalizeEntrances
+} = require("../../utils/entrances");
+
+const LOT_MARKER_ID = 1;
+const ENTRANCE_MARKER_START_ID = 100;
+
+// 详情页小地图：停车场中心点 + 全部出入口。
+function buildEntranceMapState(lot) {
+  const entrances = normalizeEntrances(lot.entrances);
+  const markers = [{
+    id: LOT_MARKER_ID,
+    latitude: Number(lot.location.latitude),
+    longitude: Number(lot.location.longitude),
+    title: lot.name,
+    width: 22,
+    height: 30,
+    zIndex: 98,
+    callout: {
+      content: "停车场",
+      color: "#ffffff",
+      bgColor: "#1a7f64",
+      fontSize: 12,
+      padding: 5,
+      borderRadius: 10,
+      display: "ALWAYS"
+    }
+  }];
+  buildEntranceMarkers(lot, ENTRANCE_MARKER_START_ID).forEach((marker) => {
+    delete marker.entranceIndex;
+    markers.push(marker);
+  });
+  return {
+    entranceList: entrances.map((entrance, index) => ({
+      index,
+      kind: entrance.kind,
+      kindLabel: ENTRANCE_KIND_LABELS[entrance.kind],
+      label: entranceLabel(entrance, index),
+      note: entrance.note
+    })),
+    entranceMarkers: markers,
+    entrancePoints: markers.map((marker) => ({ latitude: marker.latitude, longitude: marker.longitude }))
+  };
+}
 
 const app = getApp();
 const DEFAULT_DURATION_MINUTES = 30;
@@ -45,6 +93,9 @@ Page({
     voteDown: 0,
     reportSummary: { total: 0, byType: {}, latest: [] },
     reportSummaryText: "",
+    entranceList: [],
+    entranceMarkers: [],
+    entrancePoints: [],
     loading: true
   },
 
@@ -130,8 +181,21 @@ Page({
       reportSummary,
       reportSummaryText: buildReportSummaryText(reportSummary.byType),
       voteUp: (lot.voteStats && lot.voteStats.up) || 0,
-      voteDown: (lot.voteStats && lot.voteStats.down) || 0
+      voteDown: (lot.voteStats && lot.voteStats.down) || 0,
+      ...buildEntranceMapState(lot)
     });
+  },
+
+  navigateToEntrance(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    openEntranceLocation(this.data.lot, index);
+  },
+
+  onEntranceMarkerTap(event) {
+    const index = event.detail.markerId - ENTRANCE_MARKER_START_ID;
+    if (index >= 0 && index < this.data.entranceList.length) {
+      openEntranceLocation(this.data.lot, index);
+    }
   },
 
   openNavigation() {

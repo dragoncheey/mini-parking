@@ -1,3 +1,4 @@
+const { normalizeEntrances } = require("../utils/entrances");
 const { createClient } = require("@supabase/supabase-js");
 const crypto = require("crypto");
 const path = require("path");
@@ -239,6 +240,7 @@ function normalizeLotRow(row) {
       latitude: row.latitude,
       longitude: row.longitude
     },
+    entrances: normalizeEntrances(row.entrances),
     access: {
       entrance: row.entrance_tip || "入口待补充",
       walkingPenaltyMinutes: row.walk_extra_minutes || 0,
@@ -442,6 +444,12 @@ async function createParkingLot(lotData) {
     source: lotData.source || "user"
   };
 
+  // 没填出入口时不写这一列，迁移执行前的老库也能正常新建。
+  const entrances = normalizeEntrances(lotData.entrances);
+  if (entrances.length) {
+    row.entrances = entrances;
+  }
+
   const { data, error } = await supabase
     .from("parking_lots")
     .insert(row)
@@ -486,6 +494,11 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
     } else if (lotData[key] !== undefined) {
       updates[key] = lotData[key];
     }
+  }
+
+  // 出入口整组替换。老库没有 entrances 列时跳过，避免整次更新失败。
+  if (lotData.entrances !== undefined && Object.prototype.hasOwnProperty.call(existing, "entrances")) {
+    updates.entrances = normalizeEntrances(lotData.entrances);
   }
 
   let pricingChanged = false;
@@ -540,7 +553,7 @@ async function updateParkingLot(id, ownerOpenid, lotData) {
 // Problem reports (车主反馈) and owner delete
 // ---------------------------------------------------------------------------
 
-const REPORT_TYPES = ["price_wrong", "closed", "location_wrong", "other"];
+const REPORT_TYPES = ["price_wrong", "closed", "location_wrong", "entrance_wrong", "other"];
 const MAX_REPORT_NOTE_LENGTH = 200;
 
 function isMissingReportsTable(error) {

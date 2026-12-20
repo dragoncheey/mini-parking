@@ -1158,6 +1158,97 @@ async function testExpiredTokenClearsLoginState() {
   }
 }
 
+async function testParkingLotEntrances() {
+  const entrances = require("../utils/entrances");
+  const { buildNavigationActions } = require("../utils/location");
+  const { recommendParkingLots } = require("../utils/recommendation");
+
+  // 规范化：坐标无效的丢掉，类型兜底为出入口，文字截断，最多 8 个
+  const normalized = entrances.normalizeEntrances(JSON.stringify([
+    { kind: "entrance", name: " 北门入口 ", latitude: "31.1", longitude: "121.1", note: "限高2.1米" },
+    { kind: "weird", latitude: 31.2, longitude: 121.2 },
+    { kind: "exit", latitude: "", longitude: 121.3 },
+    { kind: "exit", latitude: 95, longitude: 121.3 },
+    { kind: "exit", name: "x".repeat(50), latitude: 31.3, longitude: 121.3 }
+  ]));
+  assert.deepStrictEqual(normalized.map((item) => item.kind), ["entrance", "both", "exit"]);
+  assert.strictEqual(normalized[0].name, "北门入口");
+  assert.strictEqual(normalized[0].latitude, 31.1);
+  assert.strictEqual(normalized[2].name.length, 20);
+  assert.deepStrictEqual(entrances.normalizeEntrances("not json"), []);
+  assert.strictEqual(entrances.normalizeEntrances(Array.from({ length: 12 }, () => ({ latitude: 1, longitude: 1 }))).length, 8);
+
+  // 距离取中心点和出入口中最近的那个
+  const destination = { latitude: 31.2000, longitude: 121.4000 };
+  const farCenterLot = {
+    id: "big", name: "大停车场", location: { latitude: 31.2100, longitude: 121.4000 },
+    pricing: { unitPrice: 5, billingUnitMinutes: 60 }, confidence: 80, updatedAt: new Date().toISOString(),
+    entrances: [{ kind: "exit", latitude: 31.2005, longitude: 121.4000 }]
+  };
+  const [ranked] = recommendParkingLots({ lots: [farCenterLot], durationMinutes: 60, destination, searchRadiusMeters: 500 });
+  assert.ok(ranked, "出入口在半径内时也应被推荐");
+  assert.ok(ranked.distanceMeters < 100, `distance should use nearest entrance, got ${ranked.distanceMeters}`);
+  const [noEntrance] = recommendParkingLots({ lots: [{ ...farCenterLot, entrances: [] }], durationMinutes: 60, destination });
+  assert.ok(noEntrance.distanceMeters > 1000);
+
+  // 导航：每个能进车的口一项（出口不算），没有出入口时回退到中心点
+  const lotWithGates = {
+    name: "大停车场", location: farCenterLot.location,
+    entrances: [
+      { kind: "entrance", name: "北门入口", latitude: 31.1, longitude: 121.1 },
+      { kind: "exit", latitude: 31.2, longitude: 121.2 },
+      { kind: "both", latitude: 31.3, longitude: 121.3 }
+    ]
+  };
+  assert.deepStrictEqual(buildNavigationActions(lotWithGates).map((item) => item.label), ["导航到北门入口", "导航到出入口3", "复制坐标"]);
+  assert.deepStrictEqual(buildNavigationActions({ ...lotWithGates, entrances: [] }).map((item) => item.label), ["微信位置页", "复制坐标"]);
+  const markers = entrances.buildEntranceMarkers(lotWithGates, 1000);
+  assert.deepStrictEqual(markers.map((marker) => marker.id), [1000, 1001, 1002]);
+  assert.strictEqual(markers[0].callout.content, "入·北门入口");
+  assert.strictEqual(markers[1].callout.content, "出口");
+
+  // 存储：新建时写入，编辑时整组替换，改出入口不重置评价
+  const fake = createFakeSupabase({
+    users: [{ openid: "owner" }],
+    parking_lots: [
+      { id: "lot-1", name: "A", latitude: 31, longitude: 121, owner_openid: "owner", pricing: { unitPrice: 5 }, entrances: [], upvotes: 3, downvotes: 0, credibility: 69, open_reports: 0 },
+      { id: "old", name: "老库", latitude: 31, longitude: 121, owner_openid: "owner", pricing: {} }
+    ],
+    votes: [{ user_openid: "x", lot_id: "lot-1", type: "up" }],
+    lot_reports: []
+  });
+  db.resetSupabaseForTests(fake.client);
+  try {
+    const created = await db.createParkingLot({
+      id: "new", name: "B", latitude: 31, longitude: 121, owner_openid: "owner", pricing: {},
+      entrances: [{ kind: "entrance", latitude: 31.001, longitude: 121.001 }, { latitude: "bad" }]
+    });
+    assert.strictEqual(created.entrances.length, 1);
+    assert.strictEqual(fake.tables.parking_lots[2].entrances.length, 1);
+    await db.createParkingLot({ id: "plain", name: "C", latitude: 31, longitude: 121, owner_openid: "owner", pricing: {} });
+    assert.ok(!("entrances" in fake.tables.parking_lots[3]), "没有出入口时不写 entrances 列");
+
+    const updated = await db.updateParkingLot("lot-1", "owner", {
+      entrances: [{ kind: "exit", name: "南门出口", latitude: 31.002, longitude: 121.002 }]
+    });
+    assert.deepStrictEqual(updated.entrances.map((item) => item.name), ["南门出口"]);
+    assert.strictEqual(fake.tables.parking_lots[0].upvotes, 3);
+    assert.strictEqual(fake.tables.votes.length, 1);
+
+    await db.updateParkingLot("lot-1", "owner", { entrances: [] });
+    assert.deepStrictEqual(fake.tables.parking_lots[0].entrances, []);
+
+    // 迁移前的老库没有 entrances 列：跳过，不影响其他字段
+    await db.updateParkingLot("old", "owner", { name: "老库新名", entrances: [{ latitude: 31, longitude: 121 }] });
+    assert.strictEqual(fake.tables.parking_lots[1].name, "老库新名");
+    assert.ok(!("entrances" in fake.tables.parking_lots[1]));
+
+    assert.ok(db.REPORT_TYPES.includes("entrance_wrong"));
+  } finally {
+    db.resetSupabaseForTests();
+  }
+}
+
 async function testSenseNovaClient() {
   const calls = [];
   const originalFetch = global.fetch;
@@ -1239,6 +1330,7 @@ async function run() {
   await testReportsDeleteAndProfileSync();
   testReportedLotsAreTaggedAndRankedLower();
   await testExpiredTokenClearsLoginState();
+  await testParkingLotEntrances();
   console.log("all tests passed");
 }
 
