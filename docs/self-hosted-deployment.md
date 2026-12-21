@@ -24,9 +24,11 @@ Create `/opt/mini-parking/.env.server` from `.env.server.example` and fill real 
 Required production secrets:
 
 - `SUPABASE_SERVICE_KEY`
-- `WX_APP_SECRET`
 - `AUTH_TOKEN_SECRET`
 - `SENSENOVA_API_KEY`
+- `APPLE_BUNDLE_ID`（iOS App 的 Bundle ID，「通过 Apple 登录」校验用）
+- `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY`（注销账号时撤销 Apple 授权，App Store 要求）
+- `WX_APP_SECRET`（只有还要支持微信小程序登录时才需要；小程序已停用可不填）
 
 Generate `AUTH_TOKEN_SECRET` with cryptographic randomness. Example:
 

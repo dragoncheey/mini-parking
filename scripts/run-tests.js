@@ -2159,6 +2159,235 @@ async function testSenseNovaClient() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 通过 Apple 登录（iOS App）和注销账号
+// ---------------------------------------------------------------------------
+
+function createAppleTestKeys() {
+  const crypto = require("crypto");
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  return { privateKey, jwk: { ...publicKey.export({ format: "jwk" }), kid: "test-kid", alg: "RS256", use: "sig" } };
+}
+
+function signAppleToken(privateKey, claims, kid) {
+  const crypto = require("crypto");
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const signingInput = `${encode({ alg: "RS256", kid: kid || "test-kid" })}.${encode(claims)}`;
+  return `${signingInput}.${crypto.sign("RSA-SHA256", Buffer.from(signingInput), privateKey).toString("base64url")}`;
+}
+
+async function testAppleIdentityTokenVerification() {
+  const { createAppleAuth, sha256Hex } = require("../server/appleAuth");
+  const { privateKey, jwk } = createAppleTestKeys();
+  const nowMs = 1_800_000_000_000;
+  let keyFetches = 0;
+  const fetchImpl = async (url) => {
+    keyFetches += 1;
+    assert.strictEqual(url, "https://appleid.apple.com/auth/keys");
+    return { ok: true, json: async () => ({ keys: [jwk] }) };
+  };
+  const auth = createAppleAuth({
+    env: { APPLE_BUNDLE_ID: "com.example.parking, com.example.other" },
+    fetch: fetchImpl,
+    now: () => nowMs
+  });
+  const claims = (extra) => ({
+    iss: "https://appleid.apple.com",
+    aud: "com.example.parking",
+    sub: "001234.abcd",
+    iat: nowMs / 1000 - 10,
+    exp: nowMs / 1000 + 600,
+    nonce: sha256Hex("raw-nonce"),
+    ...extra
+  });
+
+  const verified = await auth.verifyIdentityToken(signAppleToken(privateKey, claims()), { nonce: "raw-nonce" });
+  assert.strictEqual(verified.sub, "001234.abcd");
+  await auth.verifyIdentityToken(signAppleToken(privateKey, claims({ aud: "com.example.other" })), { nonce: "raw-nonce" });
+  assert.strictEqual(keyFetches, 1, "Apple 公钥应缓存");
+
+  const expectInvalid = (token, nonce, pattern) => assert.rejects(
+    () => auth.verifyIdentityToken(token, { nonce }),
+    (error) => error.code === "APPLE_TOKEN_INVALID" && pattern.test(error.message)
+  );
+  await expectInvalid(signAppleToken(privateKey, claims({ aud: "com.attacker.app" })), "raw-nonce", /audience/);
+  await expectInvalid(signAppleToken(privateKey, claims({ exp: nowMs / 1000 - 1 })), "raw-nonce", /expired/);
+  await expectInvalid(signAppleToken(privateKey, claims({ iss: "https://evil.example" })), "raw-nonce", /issuer/);
+  await expectInvalid(signAppleToken(privateKey, claims()), "other-nonce", /nonce/);
+  await expectInvalid(signAppleToken(privateKey, claims()), undefined, /nonce/);
+  await expectInvalid("not-a-jwt", "raw-nonce", /malformed/);
+
+  // 换了 payload（冒充别人）但沿用原签名：验签失败
+  const genuine = signAppleToken(privateKey, claims()).split(".");
+  const forgedPayload = Buffer.from(JSON.stringify(claims({ sub: "someone-else" }))).toString("base64url");
+  await expectInvalid(`${genuine[0]}.${forgedPayload}.${genuine[2]}`, "raw-nonce", /signature/);
+
+  // 不认识的 kid：强制刷新一次公钥，仍找不到就拒绝
+  const fetchesBefore = keyFetches;
+  await expectInvalid(signAppleToken(privateKey, claims(), "rotated-kid"), "raw-nonce", /unknown/);
+  assert.strictEqual(keyFetches, fetchesBefore + 1);
+
+  const unconfigured = createAppleAuth({ env: {}, fetch: fetchImpl });
+  await assert.rejects(
+    () => unconfigured.verifyIdentityToken(signAppleToken(privateKey, claims()), { nonce: "raw-nonce" }),
+    (error) => error.code === "LOGIN_NOT_CONFIGURED"
+  );
+}
+
+async function testAppleRevokeUsesSignedClientSecret() {
+  const crypto = require("crypto");
+  const { createAppleAuth } = require("../server/appleAuth");
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, body: Object.fromEntries(new URLSearchParams(options.body)) });
+    if (url.endsWith("/auth/token")) {
+      return { ok: true, json: async () => ({ refresh_token: "r-token", access_token: "a-token" }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+  const auth = createAppleAuth({
+    env: {
+      APPLE_BUNDLE_ID: "com.example.parking",
+      APPLE_TEAM_ID: "TEAM123",
+      APPLE_KEY_ID: "KEY123",
+      // .env 里常把私钥写成一行
+      APPLE_PRIVATE_KEY: privateKey.export({ format: "pem", type: "pkcs8" }).replace(/\n/g, "\\n")
+    },
+    fetch: fetchImpl,
+    now: () => 1_800_000_000_000
+  });
+  assert.strictEqual(await auth.revokeAuthorization("auth-code"), true);
+  assert.deepStrictEqual(calls.map((call) => call.url), [
+    "https://appleid.apple.com/auth/token",
+    "https://appleid.apple.com/auth/revoke"
+  ]);
+  assert.strictEqual(calls[0].body.code, "auth-code");
+  assert.strictEqual(calls[0].body.grant_type, "authorization_code");
+  assert.strictEqual(calls[1].body.token, "r-token");
+  assert.strictEqual(calls[1].body.token_type_hint, "refresh_token");
+
+  const [header, claims, signature] = calls[0].body.client_secret.split(".");
+  assert.ok(crypto.verify("sha256", Buffer.from(`${header}.${claims}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url")));
+  assert.deepStrictEqual(JSON.parse(Buffer.from(header, "base64url")), { alg: "ES256", kid: "KEY123" });
+  const decodedClaims = JSON.parse(Buffer.from(claims, "base64url"));
+  assert.strictEqual(decodedClaims.iss, "TEAM123");
+  assert.strictEqual(decodedClaims.sub, "com.example.parking");
+  assert.strictEqual(decodedClaims.aud, "https://appleid.apple.com");
+
+  const withoutKey = createAppleAuth({ env: { APPLE_BUNDLE_ID: "com.example.parking" }, fetch: fetchImpl });
+  assert.strictEqual(await withoutKey.revokeAuthorization("auth-code"), false);
+}
+
+async function testAppleLoginAndAccountDeletionRoutes() {
+  const { createAppServer, setAppleAuthForTests } = require("../server/index");
+  const fake = createFakeSupabase({
+    users: [
+      { openid: "apple:owner", nickname: "", avatar_url: "" },
+      { openid: "apple:driver", nickname: "老李", avatar_url: "" },
+      { openid: "wx-other", nickname: "微信老用户", avatar_url: "" }
+    ],
+    parking_lots: [
+      { id: "lot-1", name: "A", owner_openid: "apple:owner", owner_nickname: "王", owner_avatar: "https://x/a.jpg", upvotes: 1, downvotes: 1, credibility: 58, open_reports: 1 },
+      { id: "lot-2", name: "B", owner_openid: "wx-other", owner_nickname: "微信老用户", upvotes: 1, downvotes: 0, credibility: 63, open_reports: 1 }
+    ],
+    votes: [
+      { user_openid: "apple:driver", lot_id: "lot-1", type: "down" },
+      { user_openid: "wx-other", lot_id: "lot-1", type: "up" },
+      { user_openid: "apple:owner", lot_id: "lot-2", type: "up" }
+    ],
+    lot_reports: [
+      { lot_id: "lot-2", user_openid: "apple:owner", type: "closed", note: "关门了", resolved_at: null },
+      { lot_id: "lot-1", user_openid: "wx-other", type: "other", note: "", resolved_at: null }
+    ],
+    vehicles: [
+      { id: 1, user_openid: "apple:owner", plate: "苏A12345", type: "fuel" },
+      { id: 2, user_openid: "wx-other", plate: "苏B12345", type: "fuel" }
+    ]
+  });
+  db.resetSupabaseForTests(fake.client);
+  const revoked = [];
+  setAppleAuthForTests({
+    verifyIdentityToken: async (identityToken, options) => {
+      if (identityToken !== "valid-token" || options.nonce !== "n1") {
+        const error = new Error("identity token signature mismatch");
+        error.code = "APPLE_TOKEN_INVALID";
+        throw error;
+      }
+      return { sub: "owner" };
+    },
+    revokeAuthorization: async (code) => {
+      revoked.push(code);
+      return true;
+    }
+  });
+
+  try {
+    await withAuthEnv({ AUTH_TOKEN_SECRET: "test-secret-for-hmac", APP_AUTH_TOKEN_TTL_SECONDS: undefined }, async () => {
+      const login = (body) => requestNodeServer(
+        createAppServer(),
+        { path: "/api/auth/apple", method: "POST", headers: { "content-type": "application/json" } },
+        JSON.stringify(body)
+      );
+      const deleteAccount = (token, body) => requestNodeServer(
+        createAppServer(),
+        { path: "/api/account", method: "DELETE", headers: token ? { authorization: `Bearer ${token}`, "content-type": "application/json" } : {} },
+        body ? JSON.stringify(body) : undefined
+      );
+
+      assert.strictEqual((await login({ identityToken: "valid-token" })).statusCode, 400);
+      const forged = await login({ identityToken: "forged", nonce: "n1" });
+      assert.strictEqual(forged.statusCode, 401);
+      assert.strictEqual(forged.data.code, "APPLE_LOGIN_FAILED");
+
+      const first = await login({ identityToken: "valid-token", nonce: "n1", nickname: " 王师傅 " });
+      assert.strictEqual(first.statusCode, 200);
+      const payload = decodeToken(first.data.token);
+      assert.strictEqual(payload.openid, "apple:owner");
+      assert.strictEqual(payload.exp - payload.iat, 30 * 24 * 60 * 60, "App 登录默认 30 天有效");
+      assert.strictEqual(first.data.user.nickname, "王师傅");
+      // Apple 只在首次授权给姓名；之后再登录不覆盖已有昵称
+      const second = await login({ identityToken: "valid-token", nonce: "n1", nickname: "别的名字" });
+      assert.strictEqual(second.data.user.nickname, "王师傅");
+
+      assert.strictEqual((await deleteAccount(null)).statusCode, 401);
+
+      const deleted = await deleteAccount(first.data.token, { authorizationCode: "fresh-code" });
+      assert.strictEqual(deleted.statusCode, 200);
+      assert.strictEqual(deleted.data.appleRevoked, true);
+      assert.deepStrictEqual(revoked, ["fresh-code"]);
+      assert.strictEqual(deleted.data.anonymizedLots, 1);
+      assert.strictEqual(deleted.data.deletedVotes, 1);
+      assert.strictEqual(deleted.data.deletedReports, 1);
+
+      const { tables } = fake;
+      assert.ok(!tables.users.some((user) => user.openid === "apple:owner"));
+      assert.ok(tables.users.some((user) => user.openid === db.DELETED_USER_OPENID));
+      assert.deepStrictEqual(tables.vehicles.map((vehicle) => vehicle.id), [2]);
+      assert.ok(!tables.votes.some((vote) => vote.user_openid === "apple:owner"));
+      assert.ok(!tables.lot_reports.some((report) => report.user_openid === "apple:owner"));
+
+      // 上报的停车场保留，但去掉上报人身份
+      const ownLot = tables.parking_lots.find((lot) => lot.id === "lot-1");
+      assert.strictEqual(ownLot.owner_openid, db.DELETED_USER_OPENID);
+      assert.strictEqual(ownLot.owner_nickname, "");
+      assert.strictEqual(ownLot.owner_avatar, "");
+      // 他评价/反馈过的停车场重算计数
+      const otherLot = tables.parking_lots.find((lot) => lot.id === "lot-2");
+      assert.strictEqual(otherLot.upvotes, 0);
+      assert.strictEqual(otherLot.credibility, 60);
+      assert.strictEqual(otherLot.open_reports, 0);
+      assert.strictEqual(otherLot.owner_openid, "wx-other");
+
+      // 已注销：再删一次是 404
+      assert.strictEqual((await deleteAccount(first.data.token)).statusCode, 404);
+    });
+  } finally {
+    setAppleAuthForTests(null);
+    db.resetSupabaseForTests();
+  }
+}
+
 async function run() {
   testPricing();
   testRecommendation();
@@ -2196,6 +2425,9 @@ async function run() {
   await testAreaEditorPage();
   testHomeCardTapFocusesLotArea();
   testAddPageAreaEditorRoundTrip();
+  await testAppleIdentityTokenVerification();
+  await testAppleRevokeUsesSignedClientSecret();
+  await testAppleLoginAndAccountDeletionRoutes();
   console.log("all tests passed");
 }
 

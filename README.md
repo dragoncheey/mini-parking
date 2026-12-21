@@ -1,4 +1,6 @@
-# 省心停车微信小程序
+# 省心停车
+
+> 微信小程序已停用注销，现以 **iOS App** 继续提供服务：代码在 [`ios/`](ios/README.md)（SwiftUI + MapKit，「通过 Apple 登录」，共用本仓库的后端和数据）。下面的小程序代码保留作为业务规则的参考实现，iOS 的计费、推荐、路线等逻辑与之逐项比对测试。
 
 一个原生微信小程序 MVP。用户登录后输入或选择目的地，系统在目的地 3 公里内（结果太少时自动扩大到 10 公里），根据预计停车时长、费用规则、步行距离和数据可信度，推荐更合适的停车场。
 
@@ -60,6 +62,8 @@ npm run dev:api
 
 - `GET /health`：健康检查。
 - `POST /api/login`：微信登录；未配置 `WX_APPID` / `WX_APP_SECRET` 时使用 `code` 作为本地 mock openid。
+- `POST /api/auth/apple`：iOS「通过 Apple 登录」。校验 Apple identity token（签名、`aud` = `APPLE_BUNDLE_ID`、nonce），账号 openid 为 `apple:<sub>`。
+- `DELETE /api/account`：注销账号。删除车辆、评价、反馈和头像昵称，分享过的停车场改为匿名保留；带 `authorizationCode` 且配置了 `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` 时同时撤销 Apple 授权。
 - `GET /api/parking-lots`、`GET /api/parking-lots/:id`：停车场列表和详情。`latitude`/`longitude` 是目的地，可选 `from_latitude`/`from_longitude` 是用户当前位置；配置了路线服务时，返回的停车场带 `routes`（见下方「路线距离」）。
 - `POST /api/parking-lots`、`PUT /api/parking-lots/:id`：上报和维护停车场。
 - `POST /api/parking-lots/:id/vote`：点赞/踩。

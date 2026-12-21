@@ -790,7 +790,12 @@ async function voteParkingLot(userOpenid, lotId, type) {
 
   if (insertError) throw new Error(`voteParkingLot insert failed: ${insertError.message}`);
 
-  // Recount votes
+  return recountLotVotes(lotId);
+}
+
+// 按 votes 表重算停车场的赞/踩和可信度。
+async function recountLotVotes(lotId) {
+  const supabase = getSupabase();
   const { data: upvoteRows, error: upError } = await supabase
     .from("votes")
     .select("id", { count: "exact", head: false })
@@ -921,10 +926,117 @@ async function deleteVehicle(userOpenid, vehicleId) {
 }
 
 // ---------------------------------------------------------------------------
+// 注销账号
+// ---------------------------------------------------------------------------
+
+// 注销用户上报过的停车场转到这个占位账号名下：停车场信息是大家共用的，保留；上报人的身份去掉。
+const DELETED_USER_OPENID = "system:deleted-user";
+
+function uniqueLotIds(rows) {
+  return Array.from(new Set((rows || []).map((row) => row.lot_id).filter(Boolean)));
+}
+
+function storagePathFromPublicUrl(url, bucket) {
+  const marker = `/storage/v1/object/public/${bucket}/`;
+  const value = String(url || "");
+  const index = value.indexOf(marker);
+  return index >= 0 ? decodeURIComponent(value.slice(index + marker.length).split("?")[0]) : "";
+}
+
+// 删除账号和个人数据：车辆、评价、反馈（含文字）、头像、用户记录；上报的停车场去掉上报人身份后保留。
+// 返回 null 表示用户不存在。
+async function deleteUserAccount(openid) {
+  if (!openid || openid === DELETED_USER_OPENID) {
+    throw new Error("not authorized: invalid account");
+  }
+  const supabase = getSupabase();
+
+  const { data: user, error: userError } = await supabase
+    .from("users")
+    .select("*")
+    .eq("openid", openid)
+    .maybeSingle();
+  if (userError) throw new Error(`deleteUserAccount select user failed: ${userError.message}`);
+  if (!user) return null;
+
+  const { error: vehiclesError } = await supabase.from("vehicles").delete().eq("user_openid", openid);
+  if (vehiclesError) throw new Error(`deleteUserAccount vehicles failed: ${vehiclesError.message}`);
+
+  // 评价：删掉后重算这些停车场的赞/踩和可信度。
+  const { data: votes, error: votesSelectError } = await supabase
+    .from("votes")
+    .select("lot_id")
+    .eq("user_openid", openid);
+  if (votesSelectError) throw new Error(`deleteUserAccount select votes failed: ${votesSelectError.message}`);
+  const { error: votesDeleteError } = await supabase.from("votes").delete().eq("user_openid", openid);
+  if (votesDeleteError) throw new Error(`deleteUserAccount votes failed: ${votesDeleteError.message}`);
+  const votedLotIds = uniqueLotIds(votes);
+  for (const lotId of votedLotIds) {
+    await recountLotVotes(lotId);
+  }
+
+  // 反馈：里面有用户写的文字，一并删除；重算未处理反馈数。
+  const { data: reports, error: reportsSelectError } = await supabase
+    .from("lot_reports")
+    .select("lot_id")
+    .eq("user_openid", openid);
+  if (reportsSelectError && !isMissingReportsTable(reportsSelectError)) {
+    throw new Error(`deleteUserAccount select reports failed: ${reportsSelectError.message}`);
+  }
+  const reportedLotIds = uniqueLotIds(reports);
+  if (!reportsSelectError) {
+    const { error: reportsDeleteError } = await supabase.from("lot_reports").delete().eq("user_openid", openid);
+    if (reportsDeleteError) throw new Error(`deleteUserAccount reports failed: ${reportsDeleteError.message}`);
+    for (const lotId of reportedLotIds) {
+      const openReports = await countOpenReports(lotId);
+      const { error } = await supabase.from("parking_lots").update({ open_reports: openReports }).eq("id", lotId);
+      if (error) throw new Error(`deleteUserAccount update open reports failed: ${error.message}`);
+    }
+  }
+
+  // 上报的停车场：转给占位账号，清掉昵称和头像。
+  await findOrCreateUser(DELETED_USER_OPENID);
+  const { data: ownedLots, error: lotsSelectError } = await supabase
+    .from("parking_lots")
+    .select("id")
+    .eq("owner_openid", openid);
+  if (lotsSelectError) throw new Error(`deleteUserAccount select lots failed: ${lotsSelectError.message}`);
+  if ((ownedLots || []).length) {
+    const { error: lotsUpdateError } = await supabase
+      .from("parking_lots")
+      .update({ owner_openid: DELETED_USER_OPENID, owner_nickname: "", owner_avatar: "" })
+      .eq("owner_openid", openid);
+    if (lotsUpdateError) throw new Error(`deleteUserAccount anonymize lots failed: ${lotsUpdateError.message}`);
+  }
+
+  const { error: deleteUserError } = await supabase.from("users").delete().eq("openid", openid);
+  if (deleteUserError) throw new Error(`deleteUserAccount user failed: ${deleteUserError.message}`);
+
+  // 头像存在证据图片 bucket 里：尽量删掉，失败不影响注销。
+  const bucket = getStorageBucketName();
+  const avatarPath = storagePathFromPublicUrl(user.avatar_url, bucket);
+  if (avatarPath && supabase.storage) {
+    try {
+      await supabase.storage.from(bucket).remove([avatarPath]);
+    } catch (error) {
+      console.error("[mini-parking server] account:avatar-remove-failed", { message: error.message });
+    }
+  }
+
+  return {
+    anonymizedLots: (ownedLots || []).length,
+    deletedVotes: (votes || []).length,
+    deletedReports: (reports || []).length
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Module exports
 // ---------------------------------------------------------------------------
 
 module.exports = {
+  DELETED_USER_OPENID,
+  deleteUserAccount,
   REPORT_TYPES,
   reportParkingLot,
   getOpenReportSummary,

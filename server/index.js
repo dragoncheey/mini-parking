@@ -9,6 +9,7 @@ const { buildMockRecognition } = require("../utils/recognition");
 const { recognizeWithSenseNovaApi } = require("./modelClient");
 const db = require("./db");
 const { createRouteDistanceService } = require("./routeDistance");
+const { APPLE_OPENID_PREFIX, appleOpenid, createAppleAuth } = require("./appleAuth");
 
 loadLocalEnv();
 getAuthTokenSecret();
@@ -16,6 +17,8 @@ getAuthTokenSecret();
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "0.0.0.0";
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
+// iOS App 的登录有效期：手机上不方便频繁重新登录，默认 30 天。
+const DEFAULT_APP_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 const UPLOADS_DIR = path.join(__dirname, "..", "uploads");
 
 // ---------------------------------------------------------------------------
@@ -117,6 +120,7 @@ function matchRoute(pattern, method, reqMethod, pathname) {
 // Routes that don't require authentication
 const PUBLIC_ROUTES = [
   { method: "POST", prefix: "/api/login" },
+  { method: "POST", prefix: "/api/auth/apple" },
   { method: "GET", prefix: "/health" },
   { method: "GET", prefix: "/" },
   { method: "GET", prefix: "/api/parking-lots" }, // list endpoint (no auth)
@@ -125,8 +129,9 @@ const PUBLIC_ROUTES = [
 function isPublicRoute(method, pathname) {
   // Exact match for / and /health
   if ((method === "GET") && (pathname === "/" || pathname === "/health")) return true;
-  // Exact match for /api/login
+  // Exact match for /api/login and /api/auth/apple
   if (method === "POST" && pathname === "/api/login") return true;
+  if (method === "POST" && pathname === "/api/auth/apple") return true;
   // GET /api/parking-lots (list) and GET /api/parking-lots/:id (detail, optional auth)
   if (method === "GET" && pathname === "/api/parking-lots") return true;
   if (method === "GET" && pathname.startsWith("/api/parking-lots/") && !pathname.endsWith("/vote")) return true;
@@ -388,6 +393,66 @@ async function handleUpdateProfile(req, res, openid) {
   const user = await db.updateUserProfile(openid, updates);
   await db.syncOwnerProfile(openid, updates);
   sendJson(res, 200, { user });
+}
+
+// ---------------------------------------------------------------------------
+// 通过 Apple 登录（iOS App）和注销账号
+// ---------------------------------------------------------------------------
+
+let appleAuth = null;
+
+function getAppleAuth() {
+  if (!appleAuth) {
+    appleAuth = createAppleAuth();
+  }
+  return appleAuth;
+}
+
+function setAppleAuthForTests(service) {
+  appleAuth = service || null;
+}
+
+function appTokenTtlSeconds() {
+  const ttl = Number(process.env.APP_AUTH_TOKEN_TTL_SECONDS || DEFAULT_APP_TOKEN_TTL_SECONDS);
+  return Number.isFinite(ttl) && ttl > 0 ? Math.floor(ttl) : DEFAULT_APP_TOKEN_TTL_SECONDS;
+}
+
+async function handleAppleLogin(req, res) {
+  const { identityToken, nonce, nickname } = await readJsonBody(req);
+  if (!identityToken || !nonce) {
+    return sendError(res, 400, "identityToken and nonce are required", "MISSING_FIELDS");
+  }
+
+  const { sub } = await getAppleAuth().verifyIdentityToken(identityToken, { nonce });
+  const openid = appleOpenid(sub);
+  let user = await db.findOrCreateUser(openid);
+  // Apple 只在第一次授权时给姓名；已经设置过昵称就不覆盖。
+  const name = String(nickname || "").trim().slice(0, MAX_NICKNAME_LENGTH);
+  if (name && !user.nickname) {
+    user = await db.updateUserProfile(openid, { nickname: name });
+  }
+
+  const token = generateToken(openid, { ttlSeconds: appTokenTtlSeconds() });
+  sendJson(res, 200, { token, user });
+}
+
+async function handleDeleteAccount(req, res, openid) {
+  const { authorizationCode } = await readJsonBody(req);
+  let appleRevoked = false;
+  if (openid.startsWith(APPLE_OPENID_PREFIX) && authorizationCode) {
+    try {
+      appleRevoked = await getAppleAuth().revokeAuthorization(authorizationCode);
+    } catch (error) {
+      // 撤销失败不阻止注销：账号数据照样删除，日志里留痕方便排查。
+      console.error("[mini-parking server] account:apple-revoke-failed", { message: error.message, code: error.code });
+    }
+  }
+
+  const result = await db.deleteUserAccount(openid);
+  if (!result) {
+    return sendError(res, 404, "account not found", "NOT_FOUND");
+  }
+  sendJson(res, 200, { success: true, appleRevoked, ...result });
 }
 
 // 路线距离服务：首次使用时按环境变量创建；测试可替换。
@@ -780,7 +845,8 @@ function createAppServer() {
         routes: ["/health", "/api/recognize-parking", "/api/login",
           "/api/parking-lots", "/api/parking-lots/:id",
           "/api/parking-lots/:id/vote", "/api/vehicles",
-          "/api/parking-lots/:id/reports", "/api/vehicles/:id", "/api/upload", "/api/profile"]
+          "/api/parking-lots/:id/reports", "/api/vehicles/:id", "/api/upload", "/api/profile",
+          "/api/auth/apple", "/api/account"]
       });
       return;
     }
@@ -797,6 +863,12 @@ function createAppServer() {
     // POST /api/login (no auth)
     if (method === "POST" && pathname === "/api/login") {
       await handleLogin(req, res);
+      return;
+    }
+
+    // POST /api/auth/apple (no auth)
+    if (method === "POST" && pathname === "/api/auth/apple") {
+      await handleAppleLogin(req, res);
       return;
     }
 
@@ -848,6 +920,12 @@ function createAppServer() {
     params = matchRoute("/api/parking-lots/:id/vote", "POST", method, pathname);
     if (params) {
       await handleVote(req, res, params, openid);
+      return;
+    }
+
+    // DELETE /api/account (auth required)
+    if (method === "DELETE" && pathname === "/api/account") {
+      await handleDeleteAccount(req, res, openid);
       return;
     }
 
@@ -917,6 +995,12 @@ function createAppServer() {
     if (err.code === "LOGIN_NOT_CONFIGURED") {
       return sendError(res, 503, "login is temporarily unavailable", "LOGIN_NOT_CONFIGURED", requestId);
     }
+    if (err.code === "APPLE_TOKEN_INVALID") {
+      return sendError(res, 401, "apple login failed, please retry", "APPLE_LOGIN_FAILED", requestId);
+    }
+    if (err.code === "APPLE_KEYS_UNAVAILABLE") {
+      return sendError(res, 503, "apple login is temporarily unavailable", "LOGIN_UNAVAILABLE", requestId);
+    }
     if (err.code === "WX_LOGIN_FAILED") {
       return sendError(res, 401, "wechat login failed, please retry", "WX_LOGIN_FAILED", requestId);
     }
@@ -967,6 +1051,7 @@ if (require.main === module) {
 module.exports = {
   isMockLoginAllowed,
   createAppServer,
+  setAppleAuthForTests,
   setRouteDistanceServiceForTests,
   startServer
 };
