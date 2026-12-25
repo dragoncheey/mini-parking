@@ -12,7 +12,7 @@
 set -euo pipefail
 
 DEPLOY_USER="${DEPLOY_USER:-deploy}"
-DEPLOY_PATH="${DEPLOY_PATH:-/opt/mini-parking}"
+DEPLOY_PATH="${DEPLOY_PATH:-/opt/parking-where}"
 PUBLIC_KEY="${1:-}"
 
 if [ "$(id -u)" -ne 0 ]; then

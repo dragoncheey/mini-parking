@@ -19,10 +19,11 @@
 
 ## Server files
 
-The server directory keeps its original name `/opt/mini-parking` (the repository is now `parking-where`). Docker Compose derives
-the project name from it, so renaming it would leave the old container running on port 8787.
+The deployment directory is `/opt/parking-where` (before the rename it was `/opt/mini-parking`). Docker Compose derives the
+project name from the directory name, so stop the container with `docker compose down` before renaming it; otherwise the old
+container keeps port 8787.
 
-Create `/opt/mini-parking/.env.server` from `.env.server.example` and fill real secrets on the server only.
+Create `/opt/parking-where/.env.server` from `.env.server.example` and fill real secrets on the server only.
 
 Required production secrets:
 
@@ -44,7 +45,7 @@ openssl rand -base64 48
 ## Deploy
 
 ```bash
-cd /opt/mini-parking
+cd /opt/parking-where
 docker compose --env-file .env.server up -d --build
 docker compose ps
 ```
@@ -89,7 +90,7 @@ Before first production traffic:
 After changing `.env.server` alone, recreate the container so the new values are loaded:
 
 ```bash
-cd /opt/mini-parking && docker compose --env-file .env.server up -d --force-recreate
+cd /opt/parking-where && docker compose --env-file .env.server up -d --force-recreate
 ```
 
 ## Automatic deployment (GitHub Actions)
@@ -104,7 +105,7 @@ Pushing changes under `server/`, `utils/`, `Dockerfile`, `compose.yaml` or `pack
    On failure it prints `docker compose logs` in the job output.
 4. Checks the public `https://parking.kuaidianfanfan.com/health`.
 
-The deployed commit is written to `/opt/mini-parking/DEPLOYED_REVISION`.
+The deployed commit is written to `/opt/parking-where/DEPLOYED_REVISION`.
 It can also be run manually from the Actions tab (**Deploy API → Run workflow**).
 
 ### One-time setup
@@ -122,7 +123,7 @@ scp scripts/setup-deploy-user.sh root@49.64.86.64:/tmp/
 ssh root@49.64.86.64 "bash /tmp/setup-deploy-user.sh \"$(cat ~/.ssh/mini_parking_deploy.pub)\""
 ```
 
-This installs rsync, creates a `deploy` user in the `docker` group, hands `/opt/mini-parking` to it and
+This installs rsync, creates a `deploy` user in the `docker` group, hands `/opt/parking-where` to it and
 makes `.env.server` readable only by that user.
 
 Add the repository secrets (GitHub → Settings → Secrets and variables → Actions), or with `gh`:
@@ -137,7 +138,7 @@ ssh-keyscan -t ed25519,rsa,ecdsa 49.64.86.64 2>/dev/null | gh secret set DEPLOY_
 Run `ssh-keyscan` from a network without a fake-IP proxy, or run it on the server itself against `localhost`
 and replace `localhost` with `49.64.86.64`, so the fingerprint is the server's real host key.
 
-Optional repository variables: `DEPLOY_PORT` (default `22`), `DEPLOY_PATH` (default `/opt/mini-parking`),
+Optional repository variables: `DEPLOY_PORT` (default `22`), `DEPLOY_PATH` (default `/opt/parking-where`),
 `HEALTHCHECK_URL` (default `https://parking.kuaidianfanfan.com/health`).
 
 ## Manual upgrade
@@ -145,16 +146,16 @@ Optional repository variables: `DEPLOY_PORT` (default `22`), `DEPLOY_PATH` (defa
 If Actions is unavailable, sync the same files by hand and rebuild:
 
 ```bash
-rsync -az --delete server/ deploy@49.64.86.64:/opt/mini-parking/server/
-rsync -az --delete utils/ deploy@49.64.86.64:/opt/mini-parking/utils/
-rsync -az Dockerfile compose.yaml package.json package-lock.json .dockerignore deploy@49.64.86.64:/opt/mini-parking/
-ssh deploy@49.64.86.64 "cd /opt/mini-parking && docker compose --env-file .env.server up -d --build"
+rsync -az --delete server/ deploy@49.64.86.64:/opt/parking-where/server/
+rsync -az --delete utils/ deploy@49.64.86.64:/opt/parking-where/utils/
+rsync -az Dockerfile compose.yaml package.json package-lock.json .dockerignore deploy@49.64.86.64:/opt/parking-where/
+ssh deploy@49.64.86.64 "cd /opt/parking-where && docker compose --env-file .env.server up -d --build"
 curl -fsS https://parking.kuaidianfanfan.com/health
 ```
 
 ## Rollback
 
 Re-run the **Deploy API** workflow for the last good commit (Actions → the earlier successful run →
-**Re-run all jobs**), or push a revert commit. Check `/opt/mini-parking/DEPLOYED_REVISION` to see what is live.
+**Re-run all jobs**), or push a revert commit. Check `/opt/parking-where/DEPLOYED_REVISION` to see what is live.
 
 Database migrations are not part of this deployment, so application rollback does not require a Supabase data rollback.

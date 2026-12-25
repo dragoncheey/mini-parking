@@ -11,7 +11,7 @@ name: Deploy API
 #     DEPLOY_KNOWN_HOSTS  `ssh-keyscan -p <端口> <服务器>` 的输出，用于校验服务器指纹
 #   Variables（可选）:
 #     DEPLOY_PORT         SSH 端口，默认 22
-#     DEPLOY_PATH         服务器上的部署目录，默认 /opt/mini-parking
+#     DEPLOY_PATH         服务器上的部署目录，默认 /opt/parking-where
 #     HEALTHCHECK_URL     部署后从外网检查的地址，默认 https://parking.kuaidianfanfan.com/health
 
 on:
@@ -55,7 +55,7 @@ jobs:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
       DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
-      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/mini-parking' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/parking-where' }}
       HEALTHCHECK_URL: ${{ vars.HEALTHCHECK_URL || 'https://parking.kuaidianfanfan.com/health' }}
     steps:
       - uses: actions/checkout@v4
