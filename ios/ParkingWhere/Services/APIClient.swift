@@ -261,7 +261,7 @@ final class APIClient {
     /// multipart 上传到 /api/upload（服务端写入 Supabase Storage）。
     func uploadImage(_ jpeg: Data, filename: String = "evidence-\(UUID().uuidString).jpg") async throws -> EvidencePhoto {
         var request = makeRequest("POST", "/api/upload", query: [], timeout: AppConfig.requestTimeout)
-        let boundary = "ShengXinParking-\(UUID().uuidString)"
+        let boundary = "ParkingWhere-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         var body = Data()
         body.append(Data("--\(boundary)\r\n".utf8))

@@ -67,7 +67,7 @@ enum MapApp: String, CaseIterable, Identifiable {
                 URLQueryItem(name: "type", value: "drive"),
                 URLQueryItem(name: "to", value: target.name),
                 URLQueryItem(name: "tocoord", value: "\(latitude),\(longitude)"),
-                URLQueryItem(name: "referer", value: "shengxinparking")
+                URLQueryItem(name: "referer", value: "parkingwhere")
             ]
         }
         return components.url

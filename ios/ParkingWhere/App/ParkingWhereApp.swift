@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct ShengXinParkingApp: App {
+struct ParkingWhereApp: App {
     @State private var app = AppModel()
 
     var body: some Scene {

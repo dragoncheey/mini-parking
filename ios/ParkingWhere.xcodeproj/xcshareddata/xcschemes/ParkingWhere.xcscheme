@@ -16,9 +16,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "5A1C00000000000000000010"
-               BuildableName = "ShengXinParking.app"
-               BlueprintName = "ShengXinParking"
-               ReferencedContainer = "container:ShengXinParking.xcodeproj">
+               BuildableName = "ParkingWhere.app"
+               BlueprintName = "ParkingWhere"
+               ReferencedContainer = "container:ParkingWhere.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -57,9 +57,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5A1C00000000000000000010"
-            BuildableName = "ShengXinParking.app"
-            BlueprintName = "ShengXinParking"
-            ReferencedContainer = "container:ShengXinParking.xcodeproj">
+            BuildableName = "ParkingWhere.app"
+            BlueprintName = "ParkingWhere"
+            ReferencedContainer = "container:ParkingWhere.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
       <EnvironmentVariables>
@@ -81,9 +81,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5A1C00000000000000000010"
-            BuildableName = "ShengXinParking.app"
-            BlueprintName = "ShengXinParking"
-            ReferencedContainer = "container:ShengXinParking.xcodeproj">
+            BuildableName = "ParkingWhere.app"
+            BlueprintName = "ParkingWhere"
+            ReferencedContainer = "container:ParkingWhere.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

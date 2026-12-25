@@ -2,14 +2,14 @@
 
 停哪里的原生 iOS App。SwiftUI + MapKit，iOS 17 起，后端是本仓库的 `server/`（`https://parking.kuaidianfanfan.com`），数据在 Supabase。
 
-App 显示名是「停哪里」；Xcode 工程、target 仍叫 `ShengXinParking`，Bundle ID 仍是 `com.kuaidianfanfan.parking`，都只在内部使用。
+App 显示名是「停哪里」，Xcode 工程、target 和 scheme 叫 `ParkingWhere`，Bundle ID 是 `com.kuaidianfanfan.parking`（和 Apple 登录绑定，不要改）。
 
 ## 目录
 
 ```
 ios/
-├── ShengXinParking.xcodeproj    Xcode 工程（文件夹同步：往 ShengXinParking/ 里加文件不用改工程）
-├── ShengXinParking/             App
+├── ParkingWhere.xcodeproj       Xcode 工程（文件夹同步：往 ParkingWhere/ 里加文件不用改工程）
+├── ParkingWhere/                App
 │   ├── App/                     入口、全局状态（登录、车辆、目的地、跳转）、配置
 │   ├── Services/                API、Keychain、定位（WGS-84 → GCJ-02）、地点搜索、Apple 登录、地图 App 跳转、图片压缩
 │   ├── UI/                      配色、提示条、头像/标签/相机/看图、地图气泡
@@ -29,15 +29,15 @@ ios/
    sudo xcode-select -s /Applications/Xcode.app/Contents/Developer   # 可选：命令行也用 Xcode 的工具链
    ```
 
-2. 打开 `ios/ShengXinParking.xcodeproj`，在 *Signing & Capabilities* 里选你的开发者 Team。
+2. 打开 `ios/ParkingWhere.xcodeproj`，在 *Signing & Capabilities* 里选你的开发者 Team。
    - Bundle ID 是 `com.kuaidianfanfan.parking`，要和服务端 `APPLE_BUNDLE_ID` 一致；改了两边一起改。
-   - 「通过 Apple 登录」能力已写在 `ShengXinParking.entitlements`，需要在 Apple Developer 后台给这个 App ID 打开 *Sign in with Apple*（自动签名一般会帮你开）。
+   - 「通过 Apple 登录」能力已写在 `ParkingWhere.entitlements`，需要在 Apple Developer 后台给这个 App ID 打开 *Sign in with Apple*（自动签名一般会帮你开）。
 3. 选模拟器或真机运行。
 
 命令行构建（接受许可后）：
 
 ```bash
-xcodebuild -project ios/ShengXinParking.xcodeproj -scheme ShengXinParking \
+xcodebuild -project ios/ParkingWhere.xcodeproj -scheme ParkingWhere \
   -destination 'generic/platform=iOS Simulator' build
 ```
 
