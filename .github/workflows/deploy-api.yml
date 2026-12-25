@@ -1,6 +1,6 @@
 name: Deploy API
 
-# 推送后端相关文件到 codex/self-hosted-deployment 时，测试通过后自动部署到自有服务器。
+# 推送后端相关文件到 main 时，测试通过后自动部署到自有服务器。
 # 也可以在 Actions 页面手动触发（workflow_dispatch）。
 #
 # 需要在仓库 Settings → Secrets and variables → Actions 配置：
@@ -17,7 +17,7 @@ name: Deploy API
 on:
   push:
     branches:
-      - codex/self-hosted-deployment
+      - main
     paths:
       - "server/**"
       - "utils/**"

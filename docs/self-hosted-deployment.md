@@ -94,7 +94,7 @@ cd /opt/mini-parking && docker compose --env-file .env.server up -d --force-recr
 ## Automatic deployment (GitHub Actions)
 
 Pushing changes under `server/`, `utils/`, `Dockerfile`, `compose.yaml` or `package*.json` to
-`codex/self-hosted-deployment` runs `.github/workflows/deploy-api.yml`:
+`main` runs `.github/workflows/deploy-api.yml`:
 
 1. `npm ci && npm test` on Node 22.
 2. rsync of `server/`, `utils/`, `Dockerfile`, `compose.yaml`, `package*.json`, `.dockerignore` to the server.
