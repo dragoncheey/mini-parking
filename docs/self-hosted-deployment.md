@@ -30,6 +30,7 @@ Required production secrets:
 - `AUTH_TOKEN_SECRET`
 - `SENSENOVA_API_KEY`
 - `APPLE_BUNDLE_ID`（iOS App 的 Bundle ID，「通过 Apple 登录」校验用）
+- `PERSONAL_LOGIN_PASSPHRASE`（可选，个人口令登录，至少 16 个字符；不填则关闭。改口令不会让已登录的设备退出，要全部退出就换 `AUTH_TOKEN_SECRET`）
 - `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY`（注销账号时撤销 Apple 授权，App Store 要求）
 
 `WX_APPID` / `WX_APP_SECRET` are no longer used; delete them if they are still in an existing `.env.server`.

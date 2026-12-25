@@ -23,6 +23,9 @@ enum AppConfig {
         #endif
     }
 
+    /// 连的是线上后端（没有用 API_BASE_URL 换成本地后端）。
+    static var usesProductionBackend: Bool { baseURL == productionBaseURL }
+
     static let requestTimeout: TimeInterval = 30
     static let recognitionTimeout: TimeInterval = 60
 

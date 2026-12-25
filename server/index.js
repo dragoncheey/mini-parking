@@ -9,6 +9,7 @@ const { recognizeWithSenseNovaApi } = require("./modelClient");
 const db = require("./db");
 const { createRouteDistanceService } = require("./routeDistance");
 const { APPLE_OPENID_PREFIX, appleOpenid, createAppleAuth } = require("./appleAuth");
+const { clientAddress, createPersonalAuth } = require("./personalAuth");
 
 loadLocalEnv();
 getAuthTokenSecret();
@@ -120,6 +121,7 @@ function matchRoute(pattern, method, reqMethod, pathname) {
 const PUBLIC_ROUTES = [
   { method: "POST", prefix: "/api/login" },
   { method: "POST", prefix: "/api/auth/apple" },
+  { method: "POST", prefix: "/api/auth/personal" },
   { method: "GET", prefix: "/health" },
   { method: "GET", prefix: "/" },
   { method: "GET", prefix: "/api/parking-lots" }, // list endpoint (no auth)
@@ -128,9 +130,10 @@ const PUBLIC_ROUTES = [
 function isPublicRoute(method, pathname) {
   // Exact match for / and /health
   if ((method === "GET") && (pathname === "/" || pathname === "/health")) return true;
-  // Exact match for /api/login and /api/auth/apple
+  // Exact match for the login routes
   if (method === "POST" && pathname === "/api/login") return true;
   if (method === "POST" && pathname === "/api/auth/apple") return true;
+  if (method === "POST" && pathname === "/api/auth/personal") return true;
   // GET /api/parking-lots (list) and GET /api/parking-lots/:id (detail, optional auth)
   if (method === "GET" && pathname === "/api/parking-lots") return true;
   if (method === "GET" && pathname.startsWith("/api/parking-lots/") && !pathname.endsWith("/vote")) return true;
@@ -152,7 +155,7 @@ function codedError(message, code) {
 }
 
 // /api/login 只给本地开发用：把 code 当作 openid（iOS 调试包的「开发登录」）。
-// 生产环境绝不能这样做：任何人都能用任意 openid 登录、冒充别人。正式登录走 /api/auth/apple。
+// 生产环境绝不能这样做：任何人都能用任意 openid 登录、冒充别人。正式登录走 /api/auth/apple 或 /api/auth/personal。
 function isMockLoginAllowed(env) {
   const source = env || process.env;
   if (source.ALLOW_MOCK_LOGIN === "1") return true;
@@ -399,6 +402,35 @@ async function handleAppleLogin(req, res) {
     user = await db.updateUserProfile(openid, { nickname: name });
   }
 
+  const token = generateToken(openid, { ttlSeconds: appTokenTtlSeconds() });
+  sendJson(res, 200, { token, user });
+}
+
+// ---------------------------------------------------------------------------
+// 个人口令登录
+// ---------------------------------------------------------------------------
+
+let personalAuth = null;
+
+function getPersonalAuth() {
+  if (!personalAuth) {
+    personalAuth = createPersonalAuth();
+  }
+  return personalAuth;
+}
+
+function setPersonalAuthForTests(service) {
+  personalAuth = service || null;
+}
+
+async function handlePersonalLogin(req, res) {
+  const { passphrase } = await readJsonBody(req);
+  if (typeof passphrase !== "string" || !passphrase.trim()) {
+    return sendError(res, 400, "passphrase is required", "MISSING_FIELDS");
+  }
+
+  const openid = getPersonalAuth().verify(passphrase, clientAddress(req));
+  const user = await db.findOrCreateUser(openid);
   const token = generateToken(openid, { ttlSeconds: appTokenTtlSeconds() });
   sendJson(res, 200, { token, user });
 }
@@ -813,7 +845,7 @@ function createAppServer() {
           "/api/parking-lots", "/api/parking-lots/:id",
           "/api/parking-lots/:id/vote", "/api/vehicles",
           "/api/parking-lots/:id/reports", "/api/vehicles/:id", "/api/upload", "/api/profile",
-          "/api/auth/apple", "/api/account"]
+          "/api/auth/apple", "/api/auth/personal", "/api/account"]
       });
       return;
     }
@@ -836,6 +868,12 @@ function createAppServer() {
     // POST /api/auth/apple (no auth)
     if (method === "POST" && pathname === "/api/auth/apple") {
       await handleAppleLogin(req, res);
+      return;
+    }
+
+    // POST /api/auth/personal (no auth)
+    if (method === "POST" && pathname === "/api/auth/personal") {
+      await handlePersonalLogin(req, res);
       return;
     }
 
@@ -962,6 +1000,12 @@ function createAppServer() {
     if (err.code === "LOGIN_NOT_CONFIGURED") {
       return sendError(res, 503, "login is temporarily unavailable", "LOGIN_NOT_CONFIGURED", requestId);
     }
+    if (err.code === "PASSPHRASE_INVALID") {
+      return sendError(res, 401, "wrong passphrase", "PASSPHRASE_INVALID", requestId);
+    }
+    if (err.code === "LOGIN_RATE_LIMITED") {
+      return sendError(res, 429, "too many attempts, try again later", "LOGIN_RATE_LIMITED", requestId);
+    }
     if (err.code === "APPLE_TOKEN_INVALID") {
       return sendError(res, 401, "apple login failed, please retry", "APPLE_LOGIN_FAILED", requestId);
     }
@@ -1016,6 +1060,7 @@ module.exports = {
   isMockLoginAllowed,
   createAppServer,
   setAppleAuthForTests,
+  setPersonalAuthForTests,
   setRouteDistanceServiceForTests,
   startServer
 };

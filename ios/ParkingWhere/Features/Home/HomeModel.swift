@@ -23,7 +23,6 @@ final class HomeModel {
     private(set) var loadFailed = false
     private(set) var locationFailed = false
     private(set) var searchRadiusMeters = AppConfig.searchRadiusMeters
-    var mapTall = false
     var cameraPosition: MapCameraPosition = .automatic
 
     private var bootstrapped = false
@@ -65,7 +64,7 @@ final class HomeModel {
                 ? "可以直接选择目的地，也可以在设置里打开定位权限后点地图右下角重试。"
                 : "告诉我们你要去哪儿，会在目的地 3 公里内找最划算的停车场。"
         }
-        if loadFailed { return "网络或服务暂时不可用，下拉列表可重试。" }
+        if loadFailed { return "网络或服务暂时不可用，请稍后重试。" }
         if scope != .all { return "目的地 \(radiusText)内没有「\(scope.label)」，换个类型看看。" }
         return "目的地 \(radiusText)内暂无收录。去过附近的话，欢迎分享一个停车场。"
     }

@@ -9,6 +9,16 @@ struct HomeView: View {
     @State private var showDurationPicker = false
     @State private var navigationRequest: NavigationRequest?
     @State private var appeared = false
+    @State private var panelCollapsed = false
+    /// 面板收起后仍露出的部分（把手、排序、汇总）的高度。
+    @State private var panelTopHeight: CGFloat = 120
+    /// 手指正在拖动面板的距离；松手或手势被系统打断时自动归零。
+    @GestureState(resetTransaction: Transaction(animation: HomeView.panelAnimation)) private var panelDrag: CGFloat = 0
+
+    private static let panelAnimation = Animation.snappy(duration: 0.3)
+    private static let panelCornerRadius: CGFloat = 16
+    /// 面板展开时，上方留给地图的高度。
+    private static let mapHeight: CGFloat = 230
 
     static let durationPresets: [(minutes: Double, label: String)] = [
         (30, "30分钟"), (60, "1小时"), (120, "2小时"), (240, "4小时"), (480, "8小时"), (1440, "1天")
@@ -21,8 +31,9 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            mapSection
-            resultPanel
+            GeometryReader { geometry in
+                mapWithPanel(height: geometry.size.height)
+            }
         }
         .background(Theme.background)
         .navigationTitle("停哪里")
@@ -128,49 +139,89 @@ struct HomeView: View {
         .padding(.vertical, 10)
     }
 
-    // MARK: - 地图
+    // MARK: - 地图和可收起的面板
 
-    private var mapSection: some View {
-        ZStack(alignment: .bottom) {
+    /// 地图铺满，面板盖在下半部分。面板高度固定，收起时整体下移，拖动过程中地图不用重新布局。
+    private func mapWithPanel(height: CGFloat) -> some View {
+        let expandedHeight = max(panelTopHeight, height - Self.mapHeight, height * 0.55)
+        let travel = expandedHeight - panelTopHeight
+        let settledOffset = panelCollapsed ? travel : 0
+        let offset = min(travel, max(0, settledOffset + panelDrag))
+
+        return ZStack(alignment: .bottom) {
             HomeMapView(model: model) { lotId in
                 if model.tap(lotId) { app.open(.detail(lotId: lotId)) }
             } onEntranceTap: { lot, index in
                 navigationRequest = NavigationRequest(lot: lot, destination: app.destination?.coordinate, entranceIndex: index)
             }
-            .frame(height: model.mapTall ? 420 : 230)
+            // 让地图把内容放在面板上方露出的区域里。
+            .safeAreaPadding(.bottom, max(0, expandedHeight - settledOffset - Self.panelCornerRadius))
 
-            HStack(alignment: .bottom) {
-                if model.selectedLotId != nil {
-                    Button { model.showAll() } label: {
-                        Label("全部停车场", systemImage: "chevron.left")
-                            .font(.footnote.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(.regularMaterial, in: Capsule())
+            VStack(spacing: 0) {
+                mapButtons
+                resultPanel(showsList: !panelCollapsed || offset < travel)
+                    .frame(height: expandedHeight, alignment: .top)
+                    .background(alignment: .top) {
+                        UnevenRoundedRectangle(topLeadingRadius: Self.panelCornerRadius, topTrailingRadius: Self.panelCornerRadius, style: .continuous)
+                            .fill(Theme.background)
+                            .shadow(color: .black.opacity(0.12), radius: 6, y: -2)
+                            // 盖住屏幕底部的安全区。
+                            .padding(.bottom, -60)
                     }
-                    .buttonStyle(.plain)
-                }
-                Spacer()
-                Button { app.openRequiringLogin(.share(editLotId: nil)) } label: {
-                    Label("分享停车场", systemImage: "plus")
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(.white)
-                        .background(Theme.brand, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                VStack(spacing: 8) {
-                    mapToolButton(model.mapTall ? "chevron.up" : "chevron.down", label: model.mapTall ? "缩小地图" : "放大地图") {
-                        withAnimation { model.mapTall.toggle() }
-                    }
-                    mapToolButton("location", label: "定位到当前位置") {
-                        Task { await model.locateCurrentDestination(showToast: true, force: true) }
-                    }
+            }
+            .offset(y: offset)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+
+    private func setPanel(collapsed: Bool) {
+        withAnimation(Self.panelAnimation) { panelCollapsed = collapsed }
+    }
+
+    /// 拖动面板。tapToggles 用于把手：没怎么移动就松手算点击，切换收起/展开。
+    private func panelGesture(minimumDistance: CGFloat, tapToggles: Bool) -> some Gesture {
+        DragGesture(minimumDistance: minimumDistance, coordinateSpace: .global)
+            .updating($panelDrag) { value, state, _ in
+                state = value.translation.height
+            }
+            .onEnded { value in
+                if tapToggles, abs(value.translation.height) < 8, abs(value.translation.width) < 8 {
+                    setPanel(collapsed: !panelCollapsed)
+                } else if value.predictedEndTranslation.height > 60 {
+                    setPanel(collapsed: true)
+                } else if value.predictedEndTranslation.height < -60 {
+                    setPanel(collapsed: false)
                 }
             }
-            .padding(10)
+    }
+
+    private var mapButtons: some View {
+        HStack(alignment: .bottom) {
+            if model.selectedLotId != nil {
+                Button { model.showAll() } label: {
+                    Label("全部停车场", systemImage: "chevron.left")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+            Button { app.openRequiringLogin(.share(editLotId: nil)) } label: {
+                Label("分享停车场", systemImage: "plus")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .foregroundStyle(.white)
+                    .background(Theme.brand, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            mapToolButton("location", label: "定位到当前位置") {
+                Task { await model.locateCurrentDestination(showToast: true, force: true) }
+            }
         }
+        .padding(10)
     }
 
     private func mapToolButton(_ systemImage: String, label: String, action: @escaping () -> Void) -> some View {
@@ -184,48 +235,86 @@ struct HomeView: View {
         .accessibilityLabel(label)
     }
 
-    // MARK: - 结果列表
+    // MARK: - 结果面板
 
-    private var resultPanel: some View {
+    private var panelHandle: some View {
+        VStack(spacing: 5) {
+            Capsule()
+                .fill(Color(.tertiaryLabel))
+                .frame(width: 36, height: 5)
+            Label(panelCollapsed ? "展开列表" : "收起列表", systemImage: panelCollapsed ? "chevron.up" : "chevron.down")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .contentShape(Rectangle())
+        .gesture(panelGesture(minimumDistance: 0, tapToggles: true))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(panelCollapsed ? "展开停车场列表" : "收起停车场列表")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { setPanel(collapsed: !panelCollapsed) }
+    }
+
+    /// 收起后仍然可见的部分。
+    private var panelTop: some View {
         VStack(spacing: 0) {
-            HStack {
-                Picker("排序", selection: $model.sortMode) {
-                    ForEach(SortMode.allCases, id: \.self) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Menu {
-                    Picker("停车场类型", selection: $model.scope) {
-                        ForEach(ParkingScope.allCases, id: \.self) { scope in
-                            Text(scope.label).tag(scope)
+            panelHandle
+            VStack(spacing: 0) {
+                HStack {
+                    Picker("排序", selection: $model.sortMode) {
+                        ForEach(SortMode.allCases, id: \.self) { mode in
+                            Text(mode.label).tag(mode)
                         }
                     }
-                } label: {
-                    HStack(spacing: 2) {
-                        Text(model.scope.label)
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(model.scope == .all ? Color.primary : Theme.brand)
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-
-            if !model.recommendations.isEmpty {
-                HStack {
-                    Text("\(model.radiusWidened ? "附近较少，已扩大到" : "")\(model.radiusText)内 \(model.recommendations.count) 个停车场 · 停 \(model.durationText)")
-                    Spacer()
-                    if let cheapest = model.cheapestFeeText {
-                        Text("最低 \(cheapest)").foregroundStyle(Theme.brand)
+                    .pickerStyle(.segmented)
+                    Menu {
+                        Picker("停车场类型", selection: $model.scope) {
+                            ForEach(ParkingScope.allCases, id: \.self) { scope in
+                                Text(scope.label).tag(scope)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(model.scope.label)
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(model.scope == .all ? Color.primary : Theme.brand)
                     }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
                 .padding(.horizontal)
-                .padding(.bottom, 6)
+                .padding(.vertical, 8)
+
+                if !model.recommendations.isEmpty {
+                    HStack {
+                        Text("\(model.radiusWidened ? "附近较少，已扩大到" : "")\(model.radiusText)内 \(model.recommendations.count) 个停车场 · 停 \(model.durationText)")
+                        Spacer()
+                        if let cheapest = model.cheapestFeeText {
+                            Text("最低 \(cheapest)").foregroundStyle(Theme.brand)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                    .padding(.bottom, 6)
+                }
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(panelGesture(minimumDistance: 10, tapToggles: false))
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            panelTopHeight = height
+        }
+    }
+
+    private func resultPanel(showsList: Bool) -> some View {
+        VStack(spacing: 0) {
+            panelTop
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -261,11 +350,14 @@ struct HomeView: View {
                     .padding(.horizontal)
                     .padding(.bottom, 20)
                 }
-                .refreshable { await model.refresh() }
+                .modifier(PullDownToCollapse { setPanel(collapsed: true) })
                 .onChange(of: model.selectedLotId) { _, id in
                     if let id { withAnimation { proxy.scrollTo(id, anchor: .top) } }
                 }
             }
+            .opacity(showsList ? 1 : 0)
+            .allowsHitTesting(showsList)
+            .accessibilityHidden(!showsList)
         }
     }
 
@@ -277,6 +369,10 @@ struct HomeView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             HStack {
+                if model.loadFailed {
+                    Button("重试") { Task { await model.refresh() } }
+                        .buttonStyle(.bordered)
+                }
                 Button("选择目的地") { showDestinationPicker = true }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.brand)
@@ -288,5 +384,28 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
+    }
+}
+
+/// 列表已经在顶部时继续往下拉，就收起面板。只认手指拖动，不认惯性回弹。
+/// iOS 17 没有滚动阶段的接口，仍可以拖把手和排序栏收起。
+private struct PullDownToCollapse: ViewModifier {
+    var onCollapse: () -> Void
+    @State private var dragging = false
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollPhaseChange { _, phase in
+                    dragging = phase == .interacting
+                }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top < -40
+                } action: { _, pulledDown in
+                    if pulledDown && dragging { onCollapse() }
+                }
+        } else {
+            content
+        }
     }
 }

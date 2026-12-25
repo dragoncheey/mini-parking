@@ -20,6 +20,8 @@ struct APIError: LocalizedError {
         case "ENTRANCE_TOO_FAR", "AREA_INVALID": return message
         case "LOGIN_NOT_CONFIGURED", "LOGIN_UNAVAILABLE": return "登录服务暂时不可用"
         case "APPLE_LOGIN_FAILED": return "Apple 登录校验失败，请重试"
+        case "PASSPHRASE_INVALID": return "口令不对"
+        case "LOGIN_RATE_LIMITED": return "输错次数太多，请 15 分钟后再试"
         default: return message.count > 60 ? String(message.prefix(57)) + "..." : message
         }
     }
@@ -174,6 +176,11 @@ final class APIClient {
 
     func appleLogin(identityToken: String, nonce: String, nickname: String) async throws -> LoginResponse {
         try await send("POST", "/api/auth/apple", body: ["identityToken": identityToken, "nonce": nonce, "nickname": nickname], as: LoginResponse.self)
+    }
+
+    /// 个人口令登录：口令在服务器的 PERSONAL_LOGIN_PASSPHRASE 里设置。
+    func personalLogin(passphrase: String) async throws -> LoginResponse {
+        try await send("POST", "/api/auth/personal", body: ["passphrase": passphrase], as: LoginResponse.self)
     }
 
     /// 本地开发用：非生产环境的后端会把 code 当作用户 ID。

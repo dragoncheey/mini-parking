@@ -19,6 +19,8 @@ struct ProfileView: View {
     #if DEBUG
     @State private var showDevelopmentLogin = false
     @State private var developmentCode = "ios-dev-user"
+    @State private var showPersonalLogin = false
+    @State private var passphrase = ""
     #endif
 
     var body: some View {
@@ -98,6 +100,13 @@ struct ProfileView: View {
         } message: {
             Text("仅用于连接本地非生产后端（API_BASE_URL），服务端会把这个 ID 当作用户。")
         }
+        .alert("口令登录", isPresented: $showPersonalLogin) {
+            SecureField("个人口令", text: $passphrase)
+            Button("登录") { Task { await personalLogin() } }
+            Button("取消", role: .cancel) { passphrase = "" }
+        } message: {
+            Text("输入服务器配置里的 PERSONAL_LOGIN_PASSPHRASE。登录一次 30 天有效。")
+        }
         #endif
     }
 
@@ -163,14 +172,24 @@ struct ProfileView: View {
                     .frame(height: 48)
                     .disabled(signingIn)
                     .overlay { if signingIn { ProgressView() } }
-                } else {
-                    Text("调试包不支持 Apple 登录。看地图、搜索和浏览停车场不用登录。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
                 #if DEBUG
-                Button("开发登录（本地后端）") { showDevelopmentLogin = true }
-                    .font(.footnote)
+                // 调试包没有 Apple 登录：连线上后端用个人口令，连本地后端用开发登录。
+                Button {
+                    if AppConfig.usesProductionBackend {
+                        showPersonalLogin = true
+                    } else {
+                        showDevelopmentLogin = true
+                    }
+                } label: {
+                    Text(AppConfig.usesProductionBackend ? "口令登录" : "开发登录（本地后端）")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.brand)
+                .disabled(signingIn)
                 #endif
             }
             .padding(.vertical, 6)
@@ -194,6 +213,22 @@ struct ProfileView: View {
     }
 
     #if DEBUG
+    private func personalLogin() async {
+        let input = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        passphrase = ""
+        guard !input.isEmpty else { return }
+        signingIn = true
+        defer { signingIn = false }
+        do {
+            let response = try await app.api.personalLogin(passphrase: input)
+            app.signIn(token: response.token, user: response.user)
+            await app.refreshVehicles()
+            app.showToast(response.user.nickname.isEmpty ? "已登录，点昵称可以设置名字" : "已登录")
+        } catch {
+            app.showToast("登录失败：\(error.userMessage)")
+        }
+    }
+
     private func developmentLogin() async {
         do {
             let response = try await app.api.developmentLogin(code: developmentCode)

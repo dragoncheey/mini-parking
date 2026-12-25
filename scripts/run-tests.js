@@ -495,6 +495,61 @@ async function testDevelopmentLoginRoute() {
   }
 }
 
+async function testPersonalPassphraseLoginRoute() {
+  const { createAppServer, setPersonalAuthForTests } = require("../server/index");
+  const { MAX_FAILURES, PERSONAL_OPENID, clientAddress, createPersonalAuth } = require("../server/personalAuth");
+  const secret = "correct horse battery staple";
+  const login = (body, address = "1.1.1.1") => requestNodeServer(
+    createAppServer(),
+    { path: "/api/auth/personal", method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": address } },
+    JSON.stringify(body)
+  );
+  const fake = createFakeSupabase({ users: [] });
+  db.resetSupabaseForTests(fake.client);
+  try {
+    await withAuthEnv({ AUTH_TOKEN_SECRET: "test-secret-for-hmac", APP_AUTH_TOKEN_TTL_SECONDS: undefined, NODE_ENV: "production" }, async () => {
+      // 没配置或口令太短：入口关闭
+      for (const value of [undefined, "", "short"]) {
+        setPersonalAuthForTests(createPersonalAuth({ env: { PERSONAL_LOGIN_PASSPHRASE: value } }));
+        const response = await login({ passphrase: value || "anything" });
+        assert.strictEqual(response.statusCode, 503);
+        assert.strictEqual(response.data.code, "LOGIN_NOT_CONFIGURED");
+      }
+
+      let nowMs = 1_700_000_000_000;
+      setPersonalAuthForTests(createPersonalAuth({ env: { PERSONAL_LOGIN_PASSPHRASE: secret }, now: () => nowMs }));
+      assert.strictEqual((await login({})).statusCode, 400);
+      assert.strictEqual((await login({ passphrase: { length: 1 } })).statusCode, 400);
+      for (let i = 0; i < MAX_FAILURES; i++) {
+        const wrong = await login({ passphrase: `${secret}${i}` });
+        assert.strictEqual(wrong.statusCode, 401);
+        assert.strictEqual(wrong.data.code, "PASSPHRASE_INVALID");
+      }
+      assert.strictEqual(fake.tables.users.length, 0);
+
+      // 连续输错后，同一来源即使口令正确也要等；伪造 X-Forwarded-For 前半段绕不过去；其他来源不受影响
+      const limited = await login({ passphrase: secret });
+      assert.strictEqual(limited.statusCode, 429);
+      assert.strictEqual(limited.data.code, "LOGIN_RATE_LIMITED");
+      assert.strictEqual((await login({ passphrase: secret }, "9.9.9.9, 1.1.1.1")).statusCode, 429);
+      const ok = await login({ passphrase: ` ${secret} ` }, "2.2.2.2");
+      assert.strictEqual(ok.statusCode, 200);
+      const payload = decodeToken(ok.data.token);
+      assert.strictEqual(payload.openid, PERSONAL_OPENID);
+      assert.strictEqual(payload.exp - payload.iat, 30 * 24 * 60 * 60);
+      assert.strictEqual(fake.tables.users.length, 1);
+
+      nowMs += 16 * 60 * 1000;
+      assert.strictEqual((await login({ passphrase: secret })).statusCode, 200);
+      assert.strictEqual(fake.tables.users.length, 1);
+    });
+    assert.strictEqual(clientAddress({ headers: {}, socket: { remoteAddress: "10.0.0.1" } }), "10.0.0.1");
+  } finally {
+    setPersonalAuthForTests(null);
+    db.resetSupabaseForTests();
+  }
+}
+
 function createFakeSupabase(tables) {
   const log = [];
   class Query {
@@ -1536,6 +1591,7 @@ async function run() {
   testUnknownPricingIsNotFree();
   testMockLoginOnlyOutsideProduction();
   await testDevelopmentLoginRoute();
+  await testPersonalPassphraseLoginRoute();
   await testLotUpdateAndVoteCredibility();
   await testReportsDeleteAndProfileSync();
   testReportedLotsAreTaggedAndRankedLower();

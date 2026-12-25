@@ -49,7 +49,9 @@ xcodebuild -project ios/ParkingWhere.xcodeproj -scheme ParkingWhere \
 | --- | --- | --- |
 | 账号 | 免费 Apple ID 即可 | 付费 Apple Developer Program |
 | Bundle ID | `com.kuaidianfanfan.parking.dev` | `com.kuaidianfanfan.parking` |
-| 登录 | 「开发登录」，要连本地后端 | 「通过 Apple 登录」 |
+| 登录 | 连线上后端用「口令登录」，连本地后端用「开发登录」 | 「通过 Apple 登录」 |
+
+「口令登录」要先在服务器的 `.env.server` 里设置 `PERSONAL_LOGIN_PASSPHRASE`，见 `docs/self-hosted-deployment.md`。
 
 免费账号签的包 7 天后过期，用 Xcode 重新运行一次即可续上。有付费账号后要测 Apple 登录：*Edit Scheme → Run → Build Configuration* 改成 Release。
 
@@ -59,6 +61,7 @@ xcodebuild -project ios/ParkingWhere.xcodeproj -scheme ParkingWhere \
 4. 逐项确认：
    - 允许定位后，蓝点和地图上的道路对得上（坐标转换正确）。
    - 选地点：搜索，以及拖动地图后显示的地址和位置一致。
+   - 首页面板：点「收起列表 / 展开列表」、上下拖动把手或排序栏、在列表顶部继续下拉，都能收起或展开；收起后地图变大。
    - 停车场卡片显示「步行 X」而不是「直线 X」（说明腾讯路线服务正常）。
    - （正式包）「我的」页能用 Apple 登录；提示「登录服务暂时不可用」说明服务端没配 `APPLE_BUNDLE_ID`。
    - （需登录）拍收费牌 → 识别 → 回填 → 保存。

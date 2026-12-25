@@ -51,6 +51,7 @@ npm run dev:api
 - `GET /health`：健康检查。
 - `POST /api/login`：仅供本地开发，把 `code` 当作用户 ID；`NODE_ENV=production` 时返回 503。
 - `POST /api/auth/apple`：iOS「通过 Apple 登录」。校验 Apple identity token（签名、`aud` = `APPLE_BUNDLE_ID`、nonce），账号 openid 为 `apple:<sub>`。
+- `POST /api/auth/personal`：个人口令登录，给 App 主人自己用。配置了 `PERSONAL_LOGIN_PASSPHRASE`（至少 16 个字符）才开启，账号固定为 `personal:owner`；同一来源 15 分钟内输错 5 次会暂时拒绝。
 - `DELETE /api/account`：注销账号。删除车辆、评价、反馈和头像昵称，分享过的停车场改为匿名保留；带 `authorizationCode` 且配置了 `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` 时同时撤销 Apple 授权。
 - `GET /api/parking-lots`、`GET /api/parking-lots/:id`：停车场列表和详情。`latitude`/`longitude` 是目的地，可选 `from_latitude`/`from_longitude` 是用户当前位置；配置了路线服务时，返回的停车场带 `routes`（见下方「路线距离」）。
 - `POST /api/parking-lots`、`PUT /api/parking-lots/:id`：上报和维护停车场。
