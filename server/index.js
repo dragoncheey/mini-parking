@@ -1,5 +1,4 @@
 const http = require("http");
-const https = require("https");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
@@ -143,7 +142,7 @@ function isPublicRoute(method, pathname) {
 }
 
 // ---------------------------------------------------------------------------
-// WeChat login
+// 开发登录
 // ---------------------------------------------------------------------------
 
 function codedError(message, code) {
@@ -152,48 +151,12 @@ function codedError(message, code) {
   return error;
 }
 
-// 本地开发可以不配微信 AppSecret，此时把 code 当作 openid（mock 登录）。
-// 生产环境绝不能这样做：任何人都能用任意 openid 登录、冒充别人。
+// /api/login 只给本地开发用：把 code 当作 openid（iOS 调试包的「开发登录」）。
+// 生产环境绝不能这样做：任何人都能用任意 openid 登录、冒充别人。正式登录走 /api/auth/apple。
 function isMockLoginAllowed(env) {
   const source = env || process.env;
   if (source.ALLOW_MOCK_LOGIN === "1") return true;
   return source.NODE_ENV !== "production";
-}
-
-function wxCode2Session(code) {
-  const appid = process.env.WX_APPID;
-  const secret = process.env.WX_APP_SECRET;
-
-  if (!appid || !secret) {
-    if (!isMockLoginAllowed()) {
-      console.error("[mini-parking server] login:not-configured WX_APPID / WX_APP_SECRET missing in production");
-      return Promise.reject(codedError("login is not configured", "LOGIN_NOT_CONFIGURED"));
-    }
-    return Promise.resolve({ openid: code });
-  }
-
-  return new Promise((resolve, reject) => {
-    const url = `https://api.weixin.qq.com/sns/jscode2session?appid=${encodeURIComponent(appid)}&secret=${encodeURIComponent(secret)}&js_code=${encodeURIComponent(code)}&grant_type=authorization_code`;
-    https
-      .get(url, (res) => {
-        let data = "";
-        res.on("data", (chunk) => (data += chunk));
-        res.on("end", () => {
-          try {
-            const parsed = JSON.parse(data);
-            if (parsed.errcode || !parsed.openid) {
-              console.error("[mini-parking server] login:wx-error", { errcode: parsed.errcode, errmsg: parsed.errmsg });
-              reject(codedError("wechat login failed", "WX_LOGIN_FAILED"));
-            } else {
-              resolve({ openid: parsed.openid, session_key: parsed.session_key });
-            }
-          } catch {
-            reject(new Error("invalid wx response"));
-          }
-        });
-      })
-      .on("error", reject);
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -357,7 +320,11 @@ async function handleLogin(req, res) {
     return sendError(res, 400, "missing code", "MISSING_CODE");
   }
 
-  const { openid } = await wxCode2Session(code);
+  if (!isMockLoginAllowed()) {
+    throw codedError("development login is disabled in production", "LOGIN_NOT_CONFIGURED");
+  }
+
+  const openid = String(code);
   let user = await db.findOrCreateUser(openid);
   if (nickname || avatarUrl) {
     user = await db.updateUserProfile(openid, { nickname, avatarUrl });
@@ -1000,9 +967,6 @@ function createAppServer() {
     }
     if (err.code === "APPLE_KEYS_UNAVAILABLE") {
       return sendError(res, 503, "apple login is temporarily unavailable", "LOGIN_UNAVAILABLE", requestId);
-    }
-    if (err.code === "WX_LOGIN_FAILED") {
-      return sendError(res, 401, "wechat login failed, please retry", "WX_LOGIN_FAILED", requestId);
     }
     if (err.message === "request body too large") {
       return sendError(res, 413, err.message, "BODY_TOO_LARGE", requestId);

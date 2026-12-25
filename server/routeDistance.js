@@ -4,7 +4,7 @@
 // 文档：https://lbs.qq.com/service/webService/webServiceGuide/route/webServiceMatrix
 //
 // 只在配置了 TENCENT_MAP_KEY 时启用。任何失败（超时、配额、网络）都不影响停车场列表，
-// 只是不附路线数据，小程序会退回直线距离并标注「直线」。
+// 只是不附路线数据，App 会退回直线距离并标注「直线」。
 const crypto = require("crypto");
 const { isValidCoordinate } = require("../utils/geo");
 const { getDrivingTargets, getWalkingTargets } = require("../utils/routes");

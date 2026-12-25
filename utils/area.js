@@ -1,4 +1,4 @@
-// 停车场范围（多边形）：服务端和小程序共用。
+// 停车场范围（多边形）：服务端使用，也是 iOS ParkingCore 的参考实现。
 // 停车场往往是一片区域（比如整个小区），范围用顶点数组表示：[{ latitude, longitude }, ...]，
 // 至少 3 个点，首尾不重复（地图会自动闭合）。空数组表示没圈范围。
 const { calculateDistanceMeters, isValidCoordinate } = require("./geo");
@@ -133,20 +133,6 @@ function formatAreaSize(squareMeters) {
   return `约 ${Math.max(1, Math.round(value / 10) * 10)} 平方米`;
 }
 
-// 小程序 map 组件的 polygons 项。
-function buildAreaPolygon(area, options) {
-  const points = normalizeArea(area);
-  if (!points.length) return null;
-  const style = options || {};
-  return {
-    points,
-    strokeWidth: style.strokeWidth || 2,
-    strokeColor: style.strokeColor || "#1a7f64",
-    fillColor: style.fillColor || "#1a7f6426",
-    zIndex: style.zIndex || 1
-  };
-}
-
 // 聚焦某个停车场时要放进视野的点：中心点 + 范围顶点 + 出入口。范围太小时在中心点周围补一圈。
 function buildFocusPoints(lot, entrances) {
   const points = [];
@@ -188,7 +174,6 @@ module.exports = {
   MAX_AREA_POINTS,
   MIN_AREA_POINTS,
   areaSquareMeters,
-  buildAreaPolygon,
   buildFocusPoints,
   findFarAreaPoints,
   formatAreaSize,

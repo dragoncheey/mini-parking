@@ -1,5 +1,5 @@
 {
-  "generatedFrom": "utils/*.js, pages/add/add.js, pages/vehicles/vehicles.js",
+  "generatedFrom": "utils/*.js",
   "now": "2026-12-21T04:00:00.000Z",
   "durations": [
     0,

@@ -1,4 +1,4 @@
-// 停车场出入口：服务端和小程序共用。
+// 停车场出入口：服务端使用，也是 iOS ParkingCore 的参考实现。
 // 停车场本身的坐标是「中心点」，用于搜索兜底；出入口是开车真正要去的点。
 const { calculateDistanceMeters } = require("./geo");
 
@@ -7,11 +7,6 @@ const ENTRANCE_KIND_LABELS = {
   entrance: "入口",
   exit: "出口",
   both: "出入口"
-};
-const ENTRANCE_KIND_SHORT = {
-  entrance: "入",
-  exit: "出",
-  both: "出入"
 };
 const MAX_ENTRANCES = 8;
 const MAX_ENTRANCE_NAME_LENGTH = 20;
@@ -101,42 +96,9 @@ function getAccessPoints(lot) {
   return points;
 }
 
-// 地图上的出入口标记。小程序 map 的 marker 格式；id 从 startId 起连续编号。
-// options.recommendedIndex：推荐开进去的口，标「荐」并放在最上层。
-function buildEntranceMarkers(lot, startId, options) {
-  const recommendedIndex = options && Number.isInteger(options.recommendedIndex) ? options.recommendedIndex : null;
-  return normalizeEntrances(lot && lot.entrances).map((entrance, index) => {
-    const recommended = index === recommendedIndex;
-    const text = entrance.name
-      ? `${ENTRANCE_KIND_SHORT[entrance.kind]}·${entrance.name}`
-      : ENTRANCE_KIND_LABELS[entrance.kind];
-    return {
-      id: startId + index,
-      latitude: entrance.latitude,
-      longitude: entrance.longitude,
-      title: entranceLabel(entrance, index),
-      width: recommended ? 18 : 14,
-      height: recommended ? 24 : 18,
-      zIndex: recommended ? 98 : 97,
-      callout: {
-        content: recommended ? `荐·${text}` : text,
-        color: "#ffffff",
-        bgColor: recommended ? "#1a7f64" : (entrance.kind === "exit" ? "#9b4e34" : "#2f6fb2"),
-        fontSize: 11,
-        padding: 4,
-        borderRadius: 8,
-        display: "ALWAYS"
-      },
-      entranceIndex: index
-    };
-  });
-}
-
 module.exports = {
-  buildEntranceMarkers,
   ENTRANCE_KINDS,
   ENTRANCE_KIND_LABELS,
-  ENTRANCE_KIND_SHORT,
   MAX_ENTRANCES,
   MAX_ENTRANCE_DISTANCE_METERS,
   entranceLabel,

@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-// 用小程序/服务端共用的 JS 逻辑（utils/*.js、pages/add、pages/vehicles）算出一批参考结果，
+// 用 utils/*.js（计费、推荐、路线、范围、出入口）算出一批参考结果，
 // 写到 ios/ParkingCore/Tests/ParkingCoreTests/Fixtures/golden.json。
-// Swift 版 ParkingCore 的测试读这份文件逐项比对，保证 iOS 算出来的费用、距离、排序和小程序一致。
+// Swift 版 ParkingCore 的测试读这份文件逐项比对。
+//
+// 录入表单、识别回填、车牌键盘（FROZEN_KEYS）来自已删除的小程序页面，JS 实现不在了：
+// 这几组用例原样保留，不再重新生成。以后改这些规则，直接改 Swift 并手工更新对应用例。
 //
 // 用法：node ios/scripts/generate-core-fixtures.js
 // 改了 utils/*.js 的计费/推荐/路线逻辑后要重新生成，并同步修改 Swift 实现。
@@ -16,18 +19,6 @@ const OUTPUT = path.join(__dirname, "..", "ParkingCore", "Tests", "ParkingCoreTe
 const NOW = Date.parse("2026-12-21T04:00:00.000Z");
 Date.now = () => NOW;
 
-// 页面脚本需要的最小 wx / getApp / Page 环境。
-const storage = {};
-global.wx = {
-  getStorageSync: (key) => storage[key],
-  setStorageSync: (key, value) => { storage[key] = value; },
-  removeStorageSync: (key) => { delete storage[key]; },
-  showToast: () => {},
-  showModal: () => {},
-  showActionSheet: () => {}
-};
-global.getApp = () => ({ globalData: {} });
-
 const req = (relative) => require(path.join(ROOT, relative));
 const { seedParkingLots } = req("data/seedParking");
 const pricing = req("utils/pricing");
@@ -37,43 +28,16 @@ const area = req("utils/area");
 const entrances = req("utils/entrances");
 const geo = req("utils/geo");
 const location = req("utils/location");
-const storageUtils = req("utils/storage");
-const { normalizeRecognition } = req("utils/recognition");
+const { normalizeParkingLot } = req("utils/storage");
 
-function loadPage(relative) {
-  let config = null;
-  global.Page = (value) => { config = value; };
-  const file = require.resolve(path.join(ROOT, relative));
-  delete require.cache[file];
-  require(file);
-  delete global.Page;
-  return config;
-}
-
-function setDataPath(target, keyPath, value) {
-  const keys = keyPath.replace(/\[(\d+)\]/g, ".$1").split(".");
-  let node = target;
-  for (let index = 0; index < keys.length - 1; index += 1) {
-    const key = keys[index];
-    node[key] = Array.isArray(node[key]) ? node[key].slice() : { ...(node[key] || {}) };
-    node = node[key];
+const FROZEN_KEYS = ["formCases", "recognitionCases", "plateCases"];
+const previous = JSON.parse(fs.readFileSync(OUTPUT, "utf8"));
+FROZEN_KEYS.forEach((key) => {
+  if (!Array.isArray(previous[key]) || !previous[key].length) {
+    throw new Error(`golden.json 缺少冻结的 ${key}，请先从 git 恢复该文件`);
   }
-  node[keys[keys.length - 1]] = value;
-}
+});
 
-function createPage(config, data) {
-  const page = { data: JSON.parse(JSON.stringify({ ...config.data, ...(data || {}) })) };
-  page.setData = function setData(updates, callback) {
-    Object.keys(updates).forEach((key) => setDataPath(this.data, key, updates[key]));
-    if (typeof callback === "function") callback();
-  };
-  Object.keys(config).forEach((key) => {
-    if (typeof config[key] === "function") page[key] = config[key];
-  });
-  return page;
-}
-
-const clean = (value) => JSON.parse(JSON.stringify(value === undefined ? null : value));
 const orNull = (value) => (value === undefined ? null : value);
 
 // ---------------------------------------------------------------------------
@@ -288,7 +252,7 @@ const syntheticLots = [
 const lots = [...seedParkingLots, ...syntheticLots];
 
 function routeSummaryOutput(lot, destination) {
-  const decorated = storageUtils.decorateLot(lot);
+  const decorated = normalizeParkingLot(lot);
   const summary = routes.summarizeLotRoutes(decorated, destination);
   const leg = (item) => (item ? { entranceIndex: item.entranceIndex, meters: item.meters, seconds: orNull(item.seconds), source: orNull(item.source) } : null);
   return {
@@ -298,7 +262,7 @@ function routeSummaryOutput(lot, destination) {
     driving: leg(summary.driving),
     rankedEntrances: summary.rankedEntrances.map((item) => ({ index: item.index, label: item.label, cost: orNull(item.cost) })),
     recommendedEntrance: summary.recommendedEntrance ? summary.recommendedEntrance.index : null,
-    navigationLabels: location.buildNavigationActions(decorated, { destination }).map((item) => item.label),
+    navigationLabels: location.buildNavigationLabels(decorated, { destination }),
     copiedText: decorated.location && decorated.location.latitude != null ? location.buildCopiedLocationText(decorated) : null,
     drivingText: routes.formatDrivingText(summary.driving),
     walkingTexts: summary.walkingLegs.map(routes.formatWalkingLegText)
@@ -346,7 +310,7 @@ const scenarios = [
 ];
 
 const recommendationCases = scenarios.map((scenario) => {
-  const decorated = lots.map(storageUtils.decorateLot);
+  const decorated = lots.map(normalizeParkingLot);
   const list = recommendation.recommendParkingLots({ ...scenario, lots: decorated });
   return {
     scenario,
@@ -360,114 +324,8 @@ const recommendationCases = scenarios.map((scenario) => {
   };
 });
 
-// 首页按名称关键词推测路内/路外（老数据没有 parkingType）。
-const homePage = loadPage("pages/index/index.js");
-void homePage;
-
-// ---------------------------------------------------------------------------
-// 分享/编辑表单
-// ---------------------------------------------------------------------------
-
-const addPage = loadPage("pages/add/add.js");
-const availabilityValues = ["high", "medium", "low", "unknown"];
-const emptyForm = JSON.parse(JSON.stringify(addPage.data.form));
-
-const formInputs = [
-  { name: "A", address: "B", latitude: "31", longitude: "120", parkingType: "offstreet", chargeType: "hourly", billingUnitMinutes: "60", unitPrice: "5" },
-  { name: " 星河广场 ", address: " 中心路 88 号 ", latitude: "31.23041", longitude: "121.4737", parkingType: "street", chargeType: "hourly", freeMinutes: "15", billingUnitMinutes: "30", unitPrice: "2.5", maxDailyPrice: "40", minCharge: "3", notes: " 夜间另算 ", walkingPenaltyMinutes: "2", entrance: "东门下坡" },
-  { name: "A", address: "B", latitude: "31", longitude: "120", parkingType: "offstreet", chargeType: "flat", flatDurationMinutes: "1440", flatPrice: "5", freeMinutes: "60", newEnergyEnabled: true, newEnergyFreeMinutes: "120", newEnergyBillingUnitMinutes: "60", newEnergyUnitPrice: "5", newEnergyFlatPrice: "3" },
-  { name: "A", address: "B", latitude: "31", longitude: "120", parkingType: "offstreet", chargeType: "hourly", billingUnitMinutes: "60", unitPrice: "5", newEnergyEnabled: true, newEnergyFreeMinutes: "120", newEnergyUnitPrice: "2", newEnergyFlatPrice: "9", newEnergyMaxDailyPrice: "20" },
-  { name: "A", address: "B", latitude: "31", longitude: "120", parkingType: "offstreet", chargeType: "ladder", ladderRows: [{ id: "a", untilMinutes: "", billingUnitMinutes: "60", unitPrice: "5" }], newEnergyEnabled: true, newEnergyFreeMinutes: "", newEnergyUnitPrice: "2", newEnergyNotes: "新能源 2 小时免费" },
-  { name: "A", address: "B", latitude: "31", longitude: "120", parkingType: "offstreet", chargeType: "ladder", ladderRows: [{ id: "a", untilMinutes: "360", billingUnitMinutes: "360", unitPrice: "5" }, { id: "b", untilMinutes: " ", billingUnitMinutes: "", unitPrice: "2" }] },
-  { name: "A", address: "B", latitude: "31", longitude: "120", parkingType: "offstreet", chargeType: "flat", flatPrice: "5", flatRepeat: false, newEnergyEnabled: false, newEnergyFreeMinutes: "120" },
-  { name: "A", address: "B", latitude: "31.2", longitude: "121.4", parkingType: "offstreet", chargeType: "hourly", unitPrice: "1", area: SQUARE, entrances: [{ kind: "entrance", name: "  北门入口很长很长很长很长很长很长很长很长很长  ", latitude: 31.2005, longitude: 121.4, note: "限高" }, { kind: "both", name: "", latitude: 31.1996, longitude: 121.4004, note: " 夜间关闭 " }] },
-  // 校验失败的各种情况
-  { name: "", address: "B" },
-  { name: "A", address: " " },
-  { name: "A", address: "B", parkingType: "" },
-  { name: "A", address: "B", parkingType: "street", latitude: "abc", longitude: "120" },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", entrances: [{ kind: "entrance", name: "", latitude: 31.3, longitude: 121.4, note: "" }] },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", area: [SQUARE[0], SQUARE[2], SQUARE[1], SQUARE[3]] },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "flat", flatDurationMinutes: "0", flatPrice: "5" },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "flat", flatPrice: "" },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "flat", flatPrice: "-1" },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "ladder", ladderRows: [] },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "ladder", ladderRows: [{ id: "a", untilMinutes: "60", billingUnitMinutes: "0", unitPrice: "5" }] },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "ladder", ladderRows: [{ id: "a", untilMinutes: "60", billingUnitMinutes: "60", unitPrice: "5" }, { id: "b", untilMinutes: "", billingUnitMinutes: "60", unitPrice: "" }] },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "ladder", ladderRows: [{ id: "a", untilMinutes: "-5", billingUnitMinutes: "60", unitPrice: "5" }] },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "hourly", billingUnitMinutes: "0", unitPrice: "5" },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "hourly", unitPrice: "" },
-  { name: "A", address: "B", parkingType: "street", latitude: "31.2", longitude: "121.4", chargeType: "hourly", unitPrice: "-2" }
-];
-
-const formCases = formInputs.map((overrides, index) => {
-  const availability = availabilityValues[index % availabilityValues.length];
-  const form = { ...emptyForm, ...overrides };
-  const page = createPage(addPage, { form, availabilityIndex: availabilityValues.indexOf(availability), evidencePhotos: [] });
-  page.updatePricePreview();
-  return {
-    form: { ...form, availability },
-    validation: addPage.validate.call(page, form) || null,
-    priceFilled: addPage.isPriceFilled.call(page, form),
-    payload: clean(page.buildApiPayload()),
-    pricePreview: page.data.pricePreview.map((item) => item.feeText)
-  };
-});
-
-const recognitionInputs = [
-  { name: "星河广场停车场", address: "中心路 88 号", pricing: { chargeType: "hourly", freeMinutes: 30, billingUnitMinutes: 60, unitPrice: 5, maxDailyPrice: 40 }, availability: "medium", confidence: 82, location: { latitude: 31.2, longitude: 121.4 }, walkingPenaltyMinutes: 3 },
-  { pricing: { chargeType: "flat", flatPrice: 0, flatDurationMinutes: 720, flatRepeat: "否", pricingByVehicle: { new_energy: { freeMinutes: 120, flatPrice: 3, notes: "新能源优惠" } } }, warnings: ["看不清"] },
-  { pricing: { tiers: [{ untilMinutes: 360, billingUnitMinutes: 360, unitPrice: 5 }, { untilMinutes: null, unitPrice: 2 }], notes: "前6小时5元" }, access: { entrance: "B2 入口" } },
-  {}
-];
-const recognitionCases = recognitionInputs.map((raw, index) => {
-  const recognition = normalizeRecognition(raw);
-  const baseForm = { ...emptyForm, name: "旧名称", latitude: "30", longitude: "120", flatPrice: "9", maxDailyPrice: "50", notes: "旧备注" };
-  const page = createPage(addPage, { form: baseForm, availabilityIndex: 3 });
-  page.applyRecognition(recognition);
-  return {
-    form: { ...baseForm, availability: "unknown" },
-    recognition,
-    result: { ...page.data.form, availability: availabilityValues[page.data.availabilityIndex] },
-    index
-  };
-});
-
-// ---------------------------------------------------------------------------
-// 车牌键盘
-// ---------------------------------------------------------------------------
-
-const vehiclesPage = loadPage("pages/vehicles/vehicles.js");
-const plateSequences = [
-  ["苏", "A", "1", "2", "3", "4", "5"],
-  ["苏", "A", "1", "2", "3", "4", "5", "6"],
-  ["京", "1", "A", "B", "学", "C", "D", "E", "F", "G", "H"],
-  ["粤", "B", "D", "1", "2", "删除", "删除", "3", "4", "5", "6", "7"],
-  ["沪", "A", "1", "2", "focus:1", "C", "删除", "删除", "删除", "删除"],
-  ["删除", "浙", "focus:0", "苏", "A", "警"],
-  ["川", "A", "1", "2", "3", "4", "5", "6", "7", "8"]
-];
-const plateCases = plateSequences.map((keys) => {
-  const page = createPage(vehiclesPage, {});
-  const steps = keys.map((key) => {
-    if (key.startsWith("focus:")) {
-      page.setPlateFocus({ currentTarget: { dataset: { index: Number(key.slice(6)) } } });
-    } else {
-      page.onPlateKeyTap({ currentTarget: { dataset: { key } } });
-    }
-    return { plate: page.data.form.plateNumber, activeIndex: page.data.form.activePlateIndex };
-  });
-  return {
-    keys,
-    steps,
-    display: page.data.form.plateDisplay,
-    vehicleType: page.data.form.vehicleType,
-    validation: vehiclesPage.validatePlate.call(page, page.data.form.plateNumber) || null
-  };
-});
-
 const output = {
-  generatedFrom: "utils/*.js, pages/add/add.js, pages/vehicles/vehicles.js",
+  generatedFrom: "utils/*.js",
   now: new Date(NOW).toISOString(),
   durations,
   pricingCases,
@@ -482,12 +340,12 @@ const output = {
   destination: DEST,
   routeCases,
   recommendationCases,
-  formCases,
-  recognitionCases,
-  plateCases,
+  formCases: previous.formCases,
+  recognitionCases: previous.recognitionCases,
+  plateCases: previous.plateCases,
   entranceLabels: entrances.normalizeEntrances(syntheticLots[0].entrances).map((item, index) => entrances.entranceLabel(item, index))
 };
 
 fs.mkdirSync(path.dirname(OUTPUT), { recursive: true });
 fs.writeFileSync(OUTPUT, `${JSON.stringify(output, null, 2)}\n`);
-console.log(`wrote ${path.relative(ROOT, OUTPUT)}: ${pricingCases.length} pricing rules, ${recommendationCases.length} recommendation scenarios, ${formCases.length} forms, ${plateCases.length} plate sequences`);
+console.log(`wrote ${path.relative(ROOT, OUTPUT)}: ${pricingCases.length} pricing rules, ${recommendationCases.length} recommendation scenarios (frozen: ${FROZEN_KEYS.join(", ")})`);

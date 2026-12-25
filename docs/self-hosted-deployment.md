@@ -15,7 +15,7 @@
 3. Restrict SSH access where practical.
 4. Point DNS `A` record `parking.kuaidianfanfan.com` to `49.64.86.64`.
 5. Confirm the independent Caddy service can proxy `parking.kuaidianfanfan.com` to `127.0.0.1:8787`.
-6. Confirm ICP and WeChat mini-program domain requirements are satisfied for production use.
+6. Confirm ICP requirements are satisfied for production use.
 
 ## Server files
 
@@ -28,7 +28,8 @@ Required production secrets:
 - `SENSENOVA_API_KEY`
 - `APPLE_BUNDLE_ID`（iOS App 的 Bundle ID，「通过 Apple 登录」校验用）
 - `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY`（注销账号时撤销 Apple 授权，App Store 要求）
-- `WX_APP_SECRET`（只有还要支持微信小程序登录时才需要；小程序已停用可不填）
+
+`WX_APPID` / `WX_APP_SECRET` are no longer used; delete them if they are still in an existing `.env.server`.
 
 Generate `AUTH_TOKEN_SECRET` with cryptographic randomness. Example:
 
@@ -71,15 +72,6 @@ Expected:
 - `api` is healthy.
 - The independent Caddy service has a valid certificate for `parking.kuaidianfanfan.com`.
 
-## WeChat mini program settings
-
-Add `https://parking.kuaidianfanfan.com` to:
-
-- request legal domain
-- uploadFile legal domain
-
-Keep the Supabase project host allowed for image loading if evidence photos are rendered from Supabase public URLs.
-
 ## Supabase
 
 Supabase remains online and hosted. Do not move PostgreSQL or Storage during this deployment.
@@ -88,7 +80,13 @@ Before first production traffic:
 
 1. Confirm `server/migration.sql` has been applied in Supabase SQL Editor.
 2. Confirm `SUPABASE_STORAGE_BUCKET` exists or let the API create it.
-3. Keep the bucket public if evidence images need to render directly in the mini program.
+3. Keep the bucket public if evidence images need to render directly in the iOS app.
+
+After changing `.env.server` alone, recreate the container so the new values are loaded:
+
+```bash
+cd /opt/mini-parking && docker compose --env-file .env.server up -d --force-recreate
+```
 
 ## Automatic deployment (GitHub Actions)
 

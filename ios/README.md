@@ -1,6 +1,6 @@
 # 省心停车 iOS App
 
-微信小程序停用后的原生 iOS 版本。SwiftUI + MapKit，iOS 17 起，复用同一个后端（`https://parking.kuaidianfanfan.com`）和同一份 Supabase 数据。
+省心停车的原生 iOS App。SwiftUI + MapKit，iOS 17 起，后端是本仓库的 `server/`（`https://parking.kuaidianfanfan.com`），数据在 Supabase。
 
 ## 目录
 
@@ -13,9 +13,9 @@ ios/
 │   ├── UI/                      配色、提示条、头像/标签/相机/看图、地图气泡
 │   └── Features/                首页、选地点、详情（含导航选择）、分享/编辑停车场、圈范围标出入口、车辆、我的
 ├── ParkingCore/                 纯逻辑 Swift Package（只依赖 Foundation）
-│   ├── Sources/ParkingCore/     计费、推荐排序、路线距离、出入口、范围、录入表单、车牌键盘——逐个对应小程序 utils/*.js
+│   ├── Sources/ParkingCore/     计费、推荐排序、路线距离、出入口、范围、录入表单、车牌键盘——计费到范围对应仓库根目录的 utils/*.js
 │   └── Tests/ParkingCoreTests/  与 JS 逐项比对的测试 + Fixtures/golden.json
-└── scripts/generate-core-fixtures.js   用小程序原 JS 代码生成 golden.json
+└── scripts/generate-core-fixtures.js   用 utils/*.js 生成 golden.json
 ```
 
 ## 首次打开
@@ -39,11 +39,27 @@ xcodebuild -project ios/ShengXinParking.xcodeproj -scheme ShengXinParking \
   -destination 'generic/platform=iOS Simulator' build
 ```
 
+## 真机测试
+
+需要：iPhone（iOS 17 起）、数据线，以及**付费的 Apple Developer Program 账号**。免费 Apple ID 不支持 *Sign in with Apple*，签名会报错。
+
+1. iPhone 连上 Mac，点「信任」。在 iPhone 的「设置 → 隐私与安全性 → 开发者模式」里打开开发者模式并重启（没有这一项时，先用 Xcode 连接一次就会出现）。
+2. Xcode 的 *Signing & Capabilities* 选好 Team，确认没有红色报错。
+3. 顶部设备选你的 iPhone，按 ⌘R。默认连的是生产后端，不用勾选 `API_BASE_URL`。
+4. 逐项确认：
+   - 允许定位后，蓝点和地图上的道路对得上（坐标转换正确）。
+   - 选地点：搜索，以及拖动地图后显示的地址和位置一致。
+   - 停车场卡片显示「步行 X」而不是「直线 X」（说明腾讯路线服务正常）。
+   - 「我的」页能用 Apple 登录；提示「登录服务暂时不可用」说明服务端没配 `APPLE_BUNDLE_ID`。
+   - 拍收费牌 → 识别 → 回填 → 保存。
+   - 详情页「导航」能打开已安装的地图 App，并定位到正确的入口。
+   - 注销账号（用测试数据），之后能重新登录。
+
 ## 连本地后端
 
 Debug 包可以用环境变量 `API_BASE_URL` 改接口地址。Scheme 里已预置 `API_BASE_URL=http://localhost:8787`（默认未勾选），在 *Edit Scheme → Run → Arguments* 勾上即可。Release 包固定用生产地址。
 
-本地后端没配微信密钥、`NODE_ENV` 不是 `production` 时，Debug 包「我的」页有一个「开发登录」按钮，用任意 ID 走 `/api/login` 的 mock 登录，不用 Apple 账号就能测上报、投票、车辆。
+本地后端的 `NODE_ENV` 不是 `production` 时，Debug 包「我的」页有一个「开发登录」按钮，用任意 ID 走 `/api/login` 的 mock 登录，不用 Apple 账号就能测上报、投票、车辆。
 
 ## 测试
 
@@ -53,25 +69,23 @@ Debug 包可以用环境变量 `API_BASE_URL` 改接口地址。Scheme 里已预
 cd ios/ParkingCore && swift test
 ```
 
-测试读取 `Fixtures/golden.json`。它是用小程序原来的 `utils/*.js` 跑出来的：27 种收费规则 × 26 个时长 × 3 种车型的费用、推荐排序（含路线距离、直线兜底）、出入口/范围校验、录入表单校验和提交内容、识别回填、车牌键盘输入序列等。改了 JS 或 Swift 任一边的规则，重新生成再跑：
+测试读取 `Fixtures/golden.json`，内容分两部分：
+
+- 由 `utils/*.js` 生成：27 种收费规则 × 26 个时长 × 3 种车型的费用、推荐排序（含路线距离、直线兜底）、出入口/范围校验等。
+- 冻结不再生成：录入表单校验和提交内容、识别回填、车牌键盘。原来的 JS 实现在小程序页面里，已删除；以后以 Swift 为准，改规则时手工更新用例。
+
+改了 JS 或 Swift 任一边的规则，重新生成再跑：
 
 ```bash
 node ios/scripts/generate-core-fixtures.js
 cd ios/ParkingCore && swift test
 ```
 
-## 和小程序的差异
+## 坐标和距离
 
-| 小程序 | iOS |
-| --- | --- |
-| `wx.login` 微信登录 | 「通过 Apple 登录」（`POST /api/auth/apple`），账号 openid 为 `apple:<sub>` |
-| 无注销 | 「我的 → 注销账号」：先再确认一次 Apple 登录，服务端撤销 Apple 授权，删除车辆、评价、反馈、头像昵称；分享过的停车场保留但匿名（App Store 5.1.1(v) 要求） |
-| `wx.chooseLocation` | 自带选点页：搜索（MKLocalSearch）或拖地图对准中心 |
-| `wx.openLocation` 微信位置页 | 选入口后跳 Apple 地图 / 高德 / 百度 / 腾讯地图（装了哪个显示哪个），仍可复制坐标 |
-| 小程序分享卡片 | 系统分享面板，分享名称、地址、坐标文本 |
-| `wx.getLocation({type:"gcj02"})` | CoreLocation 拿到 WGS-84 后在本地转成 GCJ-02，与数据库、腾讯路线服务、国内 Apple 地图底图一致 |
+App 内统一用 GCJ-02：CoreLocation 给的是 WGS-84，在本地转成 GCJ-02，与数据库、腾讯路线服务、国内 Apple 地图底图一致。
 
-距离规则不变：步行是目的地到停车场出入口的步行路线，驾车是当前位置到能进车的口的驾车路线；路线服务不可用时退回直线距离并标「直线」。
+步行是目的地到停车场出入口的步行路线，驾车是当前位置到能进车的口的驾车路线；路线服务不可用时退回直线距离并标「直线」。
 
 ## 上架前还要做
 

@@ -2,7 +2,7 @@
   "name": "mini-parking",
   "version": "0.1.0",
   "private": true,
-  "description": "WeChat mini program for destination-based parking recommendations",
+  "description": "Backend and iOS app for destination-based parking recommendations",
   "scripts": {
     "dev:api": "node server/index.js",
     "start": "node server/index.js",

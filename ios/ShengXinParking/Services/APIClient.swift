@@ -93,7 +93,7 @@ private struct ErrorBody: Decodable {
     var requestId: String?
 }
 
-/// 后端 REST 接口（与小程序 utils/api.js 对应）。
+/// 后端 REST 接口（server/index.js）。
 @MainActor
 final class APIClient {
     var tokenProvider: () -> String? = { nil }
@@ -176,7 +176,7 @@ final class APIClient {
         try await send("POST", "/api/auth/apple", body: ["identityToken": identityToken, "nonce": nonce, "nickname": nickname], as: LoginResponse.self)
     }
 
-    /// 本地开发用：没配置微信 AppSecret 的非生产环境后端会把 code 当作用户 ID。
+    /// 本地开发用：非生产环境的后端会把 code 当作用户 ID。
     func developmentLogin(code: String) async throws -> LoginResponse {
         try await send("POST", "/api/login", body: ["code": code], as: LoginResponse.self)
     }
