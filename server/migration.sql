@@ -1,5 +1,5 @@
 -- =============================================================================
--- 省心停车 – Supabase (PostgreSQL) Migration
+-- 停哪里 – Supabase (PostgreSQL) Migration
 -- Execute this in the Supabase Dashboard → SQL Editor
 -- =============================================================================
 

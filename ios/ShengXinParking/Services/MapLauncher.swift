@@ -46,7 +46,7 @@ enum MapApp: String, CaseIterable, Identifiable {
         case .amap:
             components = URLComponents(string: "iosamap://path")!
             components.queryItems = [
-                URLQueryItem(name: "sourceApplication", value: "省心停车"),
+                URLQueryItem(name: "sourceApplication", value: "停哪里"),
                 URLQueryItem(name: "dlat", value: latitude),
                 URLQueryItem(name: "dlon", value: longitude),
                 URLQueryItem(name: "dname", value: target.name),

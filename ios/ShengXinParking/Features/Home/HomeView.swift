@@ -25,7 +25,7 @@ struct HomeView: View {
             resultPanel
         }
         .background(Theme.background)
-        .navigationTitle("省心停车")
+        .navigationTitle("停哪里")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

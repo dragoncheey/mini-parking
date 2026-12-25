@@ -323,7 +323,7 @@ async function testServerRoutesRequireAuthAndLimitMultipart() {
     assert.strictEqual(recognition.data.code, "UNAUTHORIZED");
 
     const token = generateToken("openid_1");
-    const boundary = "----shengxin-parking-test-boundary";
+    const boundary = "----parking-where-test-boundary";
     const largeBody = Buffer.concat([
       Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="large.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`),
       Buffer.alloc(8 * 1024 * 1024 + 1, "x"),

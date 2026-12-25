@@ -125,7 +125,7 @@ struct ProfileView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("更换头像")
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("省心停车用户").font(.caption).foregroundStyle(.secondary)
+                    Text("停哪里用户").font(.caption).foregroundStyle(.secondary)
                     TextField("点此设置昵称", text: $nickname)
                         .font(.title3.weight(.semibold))
                         .submitLabel(.done)
@@ -139,7 +139,7 @@ struct ProfileView: View {
                 HStack(spacing: 14) {
                     AvatarView(url: "", text: "我", color: Color(.systemGray3), size: 64)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("欢迎使用省心停车").font(.title3.weight(.semibold))
+                        Text("欢迎使用停哪里").font(.title3.weight(.semibold))
                         Text("登录后同步车辆，并管理你分享的停车场").font(.caption).foregroundStyle(.secondary)
                     }
                 }

@@ -58,7 +58,7 @@ function extractTextFromChatCompletion(data) {
 }
 
 function logModelDebug(event, details) {
-  console.info(`[shengxin-parking model] ${event}`, details || {});
+  console.info(`[parking-where model] ${event}`, details || {});
 }
 
 async function recognizeWithSenseNovaApi(payload, env, options) {
@@ -125,7 +125,7 @@ async function recognizeWithSenseNovaApi(payload, env, options) {
   try {
     data = JSON.parse(body);
   } catch (error) {
-    console.error("[shengxin-parking model] response:invalid-json", {
+    console.error("[parking-where model] response:invalid-json", {
       requestId,
       message: error.message,
       bodyPreview: body.slice(0, 300)

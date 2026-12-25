@@ -1019,7 +1019,7 @@ async function deleteUserAccount(openid) {
     try {
       await supabase.storage.from(bucket).remove([avatarPath]);
     } catch (error) {
-      console.error("[shengxin-parking server] account:avatar-remove-failed", { message: error.message });
+      console.error("[parking-where server] account:avatar-remove-failed", { message: error.message });
     }
   }
 

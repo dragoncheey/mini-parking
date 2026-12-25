@@ -1,6 +1,8 @@
-# 省心停车 iOS App
+# 停哪里 iOS App
 
-省心停车的原生 iOS App。SwiftUI + MapKit，iOS 17 起，后端是本仓库的 `server/`（`https://parking.kuaidianfanfan.com`），数据在 Supabase。
+停哪里的原生 iOS App。SwiftUI + MapKit，iOS 17 起，后端是本仓库的 `server/`（`https://parking.kuaidianfanfan.com`），数据在 Supabase。
+
+App 显示名是「停哪里」；Xcode 工程、target 仍叫 `ShengXinParking`，Bundle ID 仍是 `com.kuaidianfanfan.parking`，都只在内部使用。
 
 ## 目录
 
