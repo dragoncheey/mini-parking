@@ -30,8 +30,8 @@ ios/
    ```
 
 2. 打开 `ios/ParkingWhere.xcodeproj`，在 *Signing & Capabilities* 里选你的开发者 Team。
-   - Bundle ID 是 `com.kuaidianfanfan.parking`，要和服务端 `APPLE_BUNDLE_ID` 一致；改了两边一起改。
-   - 「通过 Apple 登录」能力已写在 `ParkingWhere.entitlements`，需要在 Apple Developer 后台给这个 App ID 打开 *Sign in with Apple*（自动签名一般会帮你开）。
+   - 正式包的 Bundle ID 是 `com.kuaidianfanfan.parking`，要和服务端 `APPLE_BUNDLE_ID` 一致；改了两边一起改。
+   - 「通过 Apple 登录」能力已写在 `ParkingWhere.entitlements`（只用于正式包），需要在 Apple Developer 后台给这个 App ID 打开 *Sign in with Apple*（自动签名一般会帮你开）。
 3. 选模拟器或真机运行。
 
 命令行构建（接受许可后）：
@@ -43,23 +43,31 @@ xcodebuild -project ios/ParkingWhere.xcodeproj -scheme ParkingWhere \
 
 ## 真机测试
 
-需要：iPhone（iOS 17 起）、数据线，以及**付费的 Apple Developer Program 账号**。免费 Apple ID 不支持 *Sign in with Apple*，签名会报错。
+需要：iPhone（iOS 17 起）和数据线。只装到自己的 iPhone 上调试，用免费 Apple ID 就行：
+
+| | 调试包（Debug，⌘R 默认） | 正式包（Release） |
+| --- | --- | --- |
+| 账号 | 免费 Apple ID 即可 | 付费 Apple Developer Program |
+| Bundle ID | `com.kuaidianfanfan.parking.dev` | `com.kuaidianfanfan.parking` |
+| 登录 | 「开发登录」，要连本地后端 | 「通过 Apple 登录」 |
+
+免费账号签的包 7 天后过期，用 Xcode 重新运行一次即可续上。有付费账号后要测 Apple 登录：*Edit Scheme → Run → Build Configuration* 改成 Release。
 
 1. iPhone 连上 Mac，点「信任」。在 iPhone 的「设置 → 隐私与安全性 → 开发者模式」里打开开发者模式并重启（没有这一项时，先用 Xcode 连接一次就会出现）。
-2. Xcode 的 *Signing & Capabilities* 选好 Team，确认没有红色报错。
-3. 顶部设备选你的 iPhone，按 ⌘R。默认连的是生产后端，不用勾选 `API_BASE_URL`。
+2. Xcode → *Settings → Accounts* 登录 Apple ID，再到 *Signing & Capabilities* 选 Team（免费账号显示为 *Personal Team*），确认 Debug 下没有红色报错。
+3. 顶部设备选你的 iPhone，按 ⌘R。默认连的是生产后端，不用勾选 `API_BASE_URL`。首次打开提示「不受信任的开发者」时，到「设置 → 通用 → VPN 与设备管理」里信任自己的账号。
 4. 逐项确认：
    - 允许定位后，蓝点和地图上的道路对得上（坐标转换正确）。
    - 选地点：搜索，以及拖动地图后显示的地址和位置一致。
    - 停车场卡片显示「步行 X」而不是「直线 X」（说明腾讯路线服务正常）。
-   - 「我的」页能用 Apple 登录；提示「登录服务暂时不可用」说明服务端没配 `APPLE_BUNDLE_ID`。
-   - 拍收费牌 → 识别 → 回填 → 保存。
+   - （正式包）「我的」页能用 Apple 登录；提示「登录服务暂时不可用」说明服务端没配 `APPLE_BUNDLE_ID`。
+   - （需登录）拍收费牌 → 识别 → 回填 → 保存。
    - 详情页「导航」能打开已安装的地图 App，并定位到正确的入口。
-   - 注销账号（用测试数据），之后能重新登录。
+   - （需登录）注销账号（用测试数据），之后能重新登录。
 
 ## 连本地后端
 
-Debug 包可以用环境变量 `API_BASE_URL` 改接口地址。Scheme 里已预置 `API_BASE_URL=http://localhost:8787`（默认未勾选），在 *Edit Scheme → Run → Arguments* 勾上即可。Release 包固定用生产地址。
+Debug 包可以用环境变量 `API_BASE_URL` 改接口地址。Scheme 里已预置 `API_BASE_URL=http://localhost:8787`（默认未勾选），在 *Edit Scheme → Run → Arguments* 勾上即可。真机要把 `localhost` 换成 Mac 的 `<本地主机名>.local`（*系统设置 → 通用 → 共享* 里能看到），后端用 `HOST=0.0.0.0 npm run dev:api` 启动，手机和 Mac 连同一个 Wi-Fi。Release 包固定用生产地址。
 
 本地后端的 `NODE_ENV` 不是 `production` 时，Debug 包「我的」页有一个「开发登录」按钮，用任意 ID 走 `/api/login` 的 mock 登录，不用 Apple 账号就能测上报、投票、车辆。
 

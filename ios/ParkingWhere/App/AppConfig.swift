@@ -14,6 +14,15 @@ enum AppConfig {
         return productionBaseURL
     }
 
+    /// 调试包不带 Sign in with Apple 能力，这样免费 Apple ID 也能签名装到自己的 iPhone。
+    static var supportsAppleSignIn: Bool {
+        #if DEBUG
+        return false
+        #else
+        return true
+        #endif
+    }
+
     static let requestTimeout: TimeInterval = 30
     static let recognitionTimeout: TimeInterval = 60
 

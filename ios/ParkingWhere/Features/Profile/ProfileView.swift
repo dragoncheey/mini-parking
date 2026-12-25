@@ -143,25 +143,31 @@ struct ProfileView: View {
                         Text("登录后同步车辆，并管理你分享的停车场").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                SignInWithAppleButton(.signIn) { request in
-                    let fresh = AppleNonce.make()
-                    nonce = fresh
-                    request.requestedScopes = [.fullName]
-                    request.nonce = fresh.hashed
-                } onCompletion: { result in
-                    switch result {
-                    case .success(let authorization):
-                        Task { await signIn(authorization) }
-                    case .failure(let error):
-                        if (error as? ASAuthorizationError)?.code != .canceled {
-                            app.showToast("Apple 登录失败，请重试")
+                if AppConfig.supportsAppleSignIn {
+                    SignInWithAppleButton(.signIn) { request in
+                        let fresh = AppleNonce.make()
+                        nonce = fresh
+                        request.requestedScopes = [.fullName]
+                        request.nonce = fresh.hashed
+                    } onCompletion: { result in
+                        switch result {
+                        case .success(let authorization):
+                            Task { await signIn(authorization) }
+                        case .failure(let error):
+                            if (error as? ASAuthorizationError)?.code != .canceled {
+                                app.showToast("Apple 登录失败，请重试")
+                            }
                         }
                     }
+                    .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                    .frame(height: 48)
+                    .disabled(signingIn)
+                    .overlay { if signingIn { ProgressView() } }
+                } else {
+                    Text("调试包不支持 Apple 登录。看地图、搜索和浏览停车场不用登录。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                .frame(height: 48)
-                .disabled(signingIn)
-                .overlay { if signingIn { ProgressView() } }
                 #if DEBUG
                 Button("开发登录（本地后端）") { showDevelopmentLogin = true }
                     .font(.footnote)
