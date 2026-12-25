@@ -16,7 +16,7 @@ function getAuthTokenSecret(options) {
   if (!secret && env.NODE_ENV === "production") {
     throw new Error("AUTH_TOKEN_SECRET is required in production");
   }
-  return secret || "mini-parking-dev-auth-secret";
+  return secret || "shengxin-parking-dev-auth-secret";
 }
 
 function getTokenTtlSeconds(options) {

@@ -1,5 +1,5 @@
 -- =============================================================================
--- Mini Parking – Supabase (PostgreSQL) Migration
+-- 省心停车 – Supabase (PostgreSQL) Migration
 -- Execute this in the Supabase Dashboard → SQL Editor
 -- =============================================================================
 

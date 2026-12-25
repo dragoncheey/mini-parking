@@ -19,6 +19,9 @@
 
 ## Server files
 
+The server directory keeps its original name `/opt/mini-parking` (the repository is now `shengxin-parking`). Docker Compose derives
+the project name from it, so renaming it would leave the old container running on port 8787.
+
 Create `/opt/mini-parking/.env.server` from `.env.server.example` and fill real secrets on the server only.
 
 Required production secrets:
@@ -124,10 +127,10 @@ makes `.env.server` readable only by that user.
 Add the repository secrets (GitHub → Settings → Secrets and variables → Actions), or with `gh`:
 
 ```bash
-gh secret set DEPLOY_HOST -R dragoncheey/mini-parking -b 49.64.86.64
-gh secret set DEPLOY_USER -R dragoncheey/mini-parking -b deploy
-gh secret set DEPLOY_SSH_KEY -R dragoncheey/mini-parking < ~/.ssh/mini_parking_deploy
-ssh-keyscan -t ed25519,rsa,ecdsa 49.64.86.64 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS -R dragoncheey/mini-parking
+gh secret set DEPLOY_HOST -R dragoncheey/shengxin-parking -b 49.64.86.64
+gh secret set DEPLOY_USER -R dragoncheey/shengxin-parking -b deploy
+gh secret set DEPLOY_SSH_KEY -R dragoncheey/shengxin-parking < ~/.ssh/mini_parking_deploy
+ssh-keyscan -t ed25519,rsa,ecdsa 49.64.86.64 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS -R dragoncheey/shengxin-parking
 ```
 
 Run `ssh-keyscan` from a network without a fake-IP proxy, or run it on the server itself against `localhost`

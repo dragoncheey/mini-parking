@@ -85,7 +85,7 @@ function inferMediaTypeFromPath(filePath) {
 }
 
 function logServerDebug(event, details) {
-  console.info(`[mini-parking server] ${event}`, details || {});
+  console.info(`[shengxin-parking server] ${event}`, details || {});
 }
 
 function parsePathParams(pattern, actual) {
@@ -411,7 +411,7 @@ async function handleDeleteAccount(req, res, openid) {
       appleRevoked = await getAppleAuth().revokeAuthorization(authorizationCode);
     } catch (error) {
       // 撤销失败不阻止注销：账号数据照样删除，日志里留痕方便排查。
-      console.error("[mini-parking server] account:apple-revoke-failed", { message: error.message, code: error.code });
+      console.error("[shengxin-parking server] account:apple-revoke-failed", { message: error.message, code: error.code });
     }
   }
 
@@ -731,7 +731,7 @@ async function handleRecognize(req, res) {
       ? buildMockRecognition(recognitionPayload)
       : await recognizeWithSenseNovaApi(recognitionPayload, process.env, { requestId });
   } catch (error) {
-    console.error("[mini-parking server] recognize:error", {
+    console.error("[shengxin-parking server] recognize:error", {
       requestId,
       message: error.message,
       code: error.code,
@@ -808,7 +808,7 @@ function createAppServer() {
     if (method === "GET" && (pathname === "/" || pathname === "/health")) {
       sendJson(res, 200, {
         ok: true,
-        service: "mini-parking-api",
+        service: "shengxin-parking-api",
         routes: ["/health", "/api/recognize-parking", "/api/login",
           "/api/parking-lots", "/api/parking-lots/:id",
           "/api/parking-lots/:id/vote", "/api/vehicles",
@@ -951,7 +951,7 @@ function createAppServer() {
     // 404
     sendError(res, 404, "not found", "NOT_FOUND");
   } catch (err) {
-    console.error("[mini-parking server] request:error", {
+    console.error("[shengxin-parking server] request:error", {
       requestId,
       method,
       pathname,
