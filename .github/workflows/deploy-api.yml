@@ -127,4 +127,5 @@ jobs:
             fi
             sleep 6
           done
-          echo "::warning::Public health check $HEALTHCHECK_URL failed (server-local check passed)"
+          echo "::error::Public health check $HEALTHCHECK_URL failed (server-local check passed; check the Caddy gateway)"
+          exit 1

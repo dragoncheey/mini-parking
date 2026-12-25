@@ -14,14 +14,14 @@
 2. Add an SSH key and verify key-based login.
 3. Restrict SSH access where practical.
 4. Point DNS `A` record `parking.kuaidianfanfan.com` to `49.64.86.64`.
-5. Confirm the independent Caddy service can proxy `parking.kuaidianfanfan.com` to `127.0.0.1:8787`.
+5. Confirm the independent Caddy service can proxy `parking.kuaidianfanfan.com` to the API container (see [Caddy gateway](#caddy-gateway)).
 6. Confirm ICP requirements are satisfied for production use.
 
 ## Server files
 
 The deployment directory is `/opt/parking-where` (before the rename it was `/opt/mini-parking`). Docker Compose derives the
 project name from the directory name, so stop the container with `docker compose down` before renaming it; otherwise the old
-container keeps port 8787.
+container keeps port 8787. The container and network names change with it, so update the Caddy gateway as well.
 
 Create `/opt/parking-where/.env.server` from `.env.server.example` and fill real secrets on the server only.
 
@@ -51,6 +51,12 @@ docker compose ps
 ```
 
 The project Compose file only starts the API and binds it to `127.0.0.1:8787`. Keep TLS termination, certificates, and public ports `80`/`443` in the server's independent Caddy deployment.
+
+### Caddy gateway
+
+Caddy runs in its own container `caddy-gateway` (`/opt/Caddy/compose.yaml`) and also serves other sites. It does not use
+`127.0.0.1:8787`; it reaches the API over the Docker network `parking-where_default`, which `/opt/Caddy/compose.yaml` lists as an
+external network. If that network or the container name changes, the API is healthy locally but the public URL returns 502.
 
 ## Validate Compose configuration locally
 
@@ -103,7 +109,7 @@ Pushing changes under `server/`, `utils/`, `Dockerfile`, `compose.yaml` or `pack
    `.env.server` and any other server-only files are never touched.
 3. `docker compose --env-file .env.server up -d --build`, then waits for `http://127.0.0.1:8787/health`.
    On failure it prints `docker compose logs` in the job output.
-4. Checks the public `https://parking.kuaidianfanfan.com/health`.
+4. Checks the public `https://parking.kuaidianfanfan.com/health`. The run fails if it is unreachable, even though the new container is already live.
 
 The deployed commit is written to `/opt/parking-where/DEPLOYED_REVISION`.
 It can also be run manually from the Actions tab (**Deploy API → Run workflow**).
